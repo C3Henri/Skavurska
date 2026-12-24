@@ -1,0 +1,71 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Skavurska</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<svg hidden aria-hidden="true">
+  <symbol id="tv" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="13" rx="2"/><path d="M8 21h8M12 17v4"/></g></symbol>
+  <symbol id="stop" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="6" y="6" width="12" height="12" rx="2"/></g></symbol>
+  <symbol id="sound" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9zM16 9q3 3 0 6M19 6q5 6 0 12"/></g></symbol>
+  <symbol id="quiet" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9v6h4l5 4V5L8 9zM17 9l5 6M22 9l-5 6"/></g></symbol>
+  <symbol id="chatty" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-7l-5 4v-4H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/></g></symbol>
+  <symbol id="leaving" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9"/></g></symbol>
+  <symbol id="smile" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9.500v.5M15 9.500v.5M8 14q4 4 8 0"/></g></symbol>
+  <symbol id="pic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 18l5-6 4 4 3-3 4 5"/></g></symbol>
+  <symbol id="graph" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l3-8 4 14 3-6h4"/></g></symbol>
+</svg>
+<main id="home">
+  <form id="form" autocomplete="off">
+    <h1>Skavurska</h1>
+    <label for="name">Apelido</label>
+    <input id="name" maxlength="14">
+    <label for="pass">Senha da sala</label>
+    <input id="pass" type="password" maxlength="48" autocomplete="off">
+    <button id="enter" class="primary"><span>ENTRAR</span></button>
+  </form>
+  <figure aria-hidden="true"><img src="/mascote.png" alt=""></figure>
+</main>
+<section id="room" hidden>
+  <p id="say"></p>
+  <div id="grid" hidden></div>
+  <div id="stats" hidden></div>
+  <div id="top">
+    <button id="nerdy" aria-pressed="false" title="Estatísticas para nerds" hidden><svg aria-hidden="true"><use href="#graph"/></svg>NERD</button>
+    <button id="mute" hidden><svg aria-hidden="true"><use href="#sound"/></svg><span>SOM</span></button>
+    <button id="talk" aria-pressed="false"><svg aria-hidden="true"><use href="#chatty"/></svg>CHAT</button>
+  </div>
+  <div id="nerd" hidden>
+    <button id="unnerd" aria-label="Fechar">×</button>
+    <dl id="facts"></dl>
+  </div>
+  <div id="toasts" role="status"></div>
+  <aside id="chat" aria-label="Chat" hidden>
+    <div id="lines"></div>
+    <div id="emojis" hidden></div>
+    <div id="gifs" hidden>
+      <input id="seek" placeholder="Buscar GIF" aria-label="Buscar GIF" maxlength="500" autocomplete="off">
+      <div id="found"></div>
+    </div>
+    <div id="tools">
+      <button id="emoji" aria-pressed="false"><svg aria-hidden="true"><use href="#smile"/></svg>EMOJI</button>
+      <button id="gif" aria-pressed="false"><svg aria-hidden="true"><use href="#pic"/></svg>GIF</button>
+    </div>
+    <input id="msg" placeholder="Mensagem" aria-label="Mensagem" maxlength="500" autocomplete="off">
+  </aside>
+  <div id="bar">
+    <div id="people"></div>
+    <div>
+      <button id="share" class="primary" aria-pressed="false"><svg aria-hidden="true"><use href="#tv"/></svg><span>COMPARTILHAR</span></button>
+      <button id="leave"><svg aria-hidden="true"><use href="#leaving"/></svg>SAIR</button>
+    </div>
+  </div>
+</section>
+<div id="error" role="status" hidden></div>
+<script src="/app.js"></script>
+</body>
+</html>

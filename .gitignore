@@ -1,0 +1,10 @@
+/target/
+/web/crypt/target/
+/dist/
+/assets/cloudflared.exe
+*.pdb
+*.wixobj
+*.wixpdb
+*.msi
+.env
+*.log

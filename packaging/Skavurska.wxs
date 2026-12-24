@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
+ <Product Id="*" Name="Skavurska" Language="1046" Codepage="1252" Version="0.7.0" Manufacturer="Skavurska" UpgradeCode="AC948624-AFA8-4511-99B0-B174D512789B">
+  <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64" SummaryCodepage="1252"/>
+  <MajorUpgrade DowngradeErrorMessage="Já existe uma versão mais recente do Skavurska."/>
+  <MediaTemplate EmbedCab="yes"/>
+  <Condition Message="O Skavurska requer Windows 10 ou 11 de 64 bits.">Installed OR (VersionNT64)</Condition>
+  <Icon Id="AppIcon" SourceFile="assets/skavurska.ico"/>
+  <Property Id="ARPPRODUCTICON" Value="AppIcon"/>
+  <Property Id="ARPNOMODIFY" Value="1"/>
+  <Directory Id="TARGETDIR" Name="SourceDir">
+   <Directory Id="LocalAppDataFolder"><Directory Id="UserPrograms" Name="Programs"><Directory Id="APPDIR" Name="Skavurska">
+    <Component Id="Program" Guid="6CFA2E7E-A789-46DA-9C2F-A9ACD8F822D0" Win64="yes">
+     <File Id="App" Source="$(var.Source)" Name="Skavurska.exe"/>
+     <RegistryValue Root="HKCU" Key="Software\Skavurska" Name="Path" Type="string" Value="[APPDIR]" KeyPath="yes"/>
+     <RemoveFolder Id="CleanApp" On="uninstall"/>
+     <RemoveRegistryKey Root="HKCU" Key="Software\Skavurska" Action="removeOnUninstall"/>
+    </Component>
+   </Directory></Directory></Directory>
+   <Directory Id="ProgramMenuFolder"><Directory Id="Menu" Name="Skavurska">
+    <Component Id="Shortcuts" Guid="859B3815-F5C4-4ECF-90DB-B698FD5536E3" Win64="yes">
+     <Shortcut Id="Run" Name="Skavurska" Target="[#App]" WorkingDirectory="APPDIR" Icon="AppIcon"/>
+     <Shortcut Id="Remove" Name="Desinstalar Skavurska" Target="[SystemFolder]msiexec.exe" Arguments="/x [ProductCode]"/>
+     <RegistryValue Root="HKCU" Key="Software\Skavurska" Name="Menu" Type="integer" Value="1" KeyPath="yes"/>
+     <RemoveFolder Id="CleanMenu" On="uninstall"/>
+    </Component>
+   </Directory></Directory>
+  </Directory>
+  <Feature Id="Main" Title="Skavurska" Level="1"><ComponentRef Id="Program"/><ComponentRef Id="Shortcuts"/></Feature>
+  <UI>
+   <TextStyle Id="Base" FaceName="Segoe UI" Size="9"/>
+   <TextStyle Id="Heading" FaceName="Segoe UI" Bold="yes" Size="15"/>
+   <Property Id="DefaultUIFont" Value="Base"/>
+   <Dialog Id="InstallApp" Width="364" Height="214" Title="Skavurska">
+    <Control Id="Title" Type="Text" X="20" Y="15" Width="320" Height="28" Text="{\Heading}Skavurska"/>
+    <Control Id="Needs" Type="Text" X="20" Y="52" Width="326" Height="50" Text="Windows 11 x64 recomendado, Direct3D 11 e Media Foundation. Para transmitir, use uma GPU com codificador H.264. Salas online usam internet e o cloudflared incluído."/>
+    <Control Id="Where" Type="Text" X="20" Y="106" Width="326" Height="54" Text="Instalação para este usuário em [APPDIR]. Reserve 200 MB para o programa e os arquivos temporários. O menu Iniciar também terá a opção de desinstalar."/>
+    <Control Id="Go" Type="PushButton" X="186" Y="174" Width="75" Height="24" Default="yes" Text="Instalar"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+    <Control Id="Cancel" Type="PushButton" X="268" Y="174" Width="75" Height="24" Cancel="yes" Text="Cancelar"><Publish Event="EndDialog" Value="Exit">1</Publish></Control>
+   </Dialog>
+   <Dialog Id="Finished" Width="300" Height="104" Title="Skavurska">
+    <Control Id="Done" Type="Text" X="18" Y="21" Width="263" Height="35" Text="Instalação concluída. Abra o Skavurska pelo menu Iniciar."/>
+    <Control Id="Close" Type="PushButton" X="205" Y="62" Width="75" Height="24" Default="yes" Cancel="yes" Text="Fechar"><Publish Event="EndDialog" Value="Return">1</Publish></Control>
+   </Dialog>
+   <InstallUISequence>
+    <Show Dialog="InstallApp" After="CostFinalize">NOT Installed AND ACTION &lt;&gt; "ADMIN"</Show>
+    <Show Dialog="Finished" OnExit="success">NOT Installed AND NOT REMOVE AND ACTION &lt;&gt; "ADMIN"</Show>
+   </InstallUISequence>
+  </UI>
+ </Product>
+</Wix>

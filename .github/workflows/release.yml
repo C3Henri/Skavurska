@@ -1,0 +1,45 @@
+name: Publicar versão
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Conferir a versão
+        run: |
+          $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          if ($env:GITHUB_REF_NAME -ne "v$version") { throw "A tag é $env:GITHUB_REF_NAME, mas o Cargo.toml diz $version." }
+
+      - name: Preparar o Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default 1.100.1
+
+      - name: Compilar
+        run: .\build.ps1 -Msi
+
+      - name: Publicar
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $files = 'dist\Skavurska-Setup.msi', 'dist\Skavurska.exe'
+          $sums = $files | ForEach-Object { "$((Get-FileHash $_).Hash.ToLower())  $(Split-Path $_ -Leaf)" }
+          $sums | Set-Content dist\SHA256SUMS.txt
+          $notes = @(
+            '**Skavurska-Setup.msi** instala no Windows e cria o atalho no menu Iniciar.'
+            ''
+            '**Skavurska.exe** abre direto, sem instalar.'
+            ''
+            'Requer Windows 10 ou 11 de 64 bits.'
+          ) -join "`n"
+          gh release create $env:GITHUB_REF_NAME $files dist\SHA256SUMS.txt --verify-tag --title "Skavurska $env:GITHUB_REF_NAME" --notes $notes
