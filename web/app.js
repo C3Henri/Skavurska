@@ -45,6 +45,8 @@ function say(text) {
 
 function reset() {
   joined = false; me = NOBODY; people = []; watching = NOBODY; solo = null;
+  for (const id of [...speeches.keys()]) unspeech(id);
+  cards.clear();
   rtt = 0; low = 1e9; echo = null; peerSlow = false; watch(NOBODY); grid();
 }
 
@@ -71,6 +73,7 @@ async function enter(e) {
   try { raw = Uint8Array.from(atob(key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)); } catch { raw = []; }
   if (raw.length !== 40) return say('Peça o link de novo');
   say('');
+  if (mine) { mine.name = name; keep(); }
   speaker();
   busy(true);
   reset();
@@ -116,6 +119,7 @@ function fail(why) {
   back = 0;
   s?.close();
   share(false);
+  speak(false);
   reset();
   busy(false);
   $('room').hidden = true;
@@ -160,6 +164,7 @@ function message(m) {
     people = list;
     if (!joined) {
       joined = true;
+      introduce();
       back = 0;
       if (out) out.key = true;
       clearTimeout(timer);
@@ -172,8 +177,16 @@ function message(m) {
     follow();
   } else if (m[0] === 1 && m.length > HEAD) {
     if (m[1] !== me && sees(watching, m[1])) fragment(feed(m[1]), m, v);
-  } else if (m[0] === 7 && watching !== NOBODY && m[1] === (watching & ~MULTI)) {
-    hear(m, v);
+  } else if (m[0] === 7) {
+    if (m[1] !== me && feeds.has(m[1])) hear(feeds.get(m[1]), m, v);
+  } else if (m[0] === 10 && m.length > 2 && m[1] !== me) {
+    cards.set(m[1], { voice: m[2], photo: m.length > 3 ? 'data:image/jpeg;base64,' + btoa(String.fromCharCode(...m.subarray(3))) : '' });
+    if (!m[2]) unspeech(m[1]);
+    if (joined) draw();
+  } else if (m[0] === 11 && mic && m[1] !== me) {
+    const o = speechOf(m[1]);
+    o.at = now();
+    hear(o, m, v);
   } else if (m[0] === 8 && m.length >= 7) {
     heed(m[1], m[6], m.subarray(7));
   } else if (m[0] === 9) {
@@ -219,16 +232,23 @@ function choose(id) {
 let last = '';
 function draw() {
   $('say').textContent = people.length < 2 ? 'Chama a galera' : 'Quem começa?';
-  const now = JSON.stringify([people, me, watching, sharing]);
+  const now = JSON.stringify([people, me, watching, sharing, voiceState(), mine?.photo, [...cards]]);
   if (now === last) return;
   last = now;
   $('people').replaceChildren(...people.map(p => {
-    const b = document.createElement('button'), can = p.sharing && p.id !== me;
-    b.textContent = p.name;
+    const b = document.createElement('button'), can = p.sharing && p.id !== me, own = p.id === me;
+    const box = document.createElement('div'), c = own ? { voice: voiceState(), photo: mine?.photo } : cards.get(p.id);
+    box.className = 'who';
+    box.dataset.id = p.id;
+    b.append(face(c?.photo, p.name), p.name);
+    if (c?.voice) b.append(icon(c.voice === MUTED ? '#nomic' : '#micro'));
     b.className = 'person' + (can && sees(watching, p.id) ? ' on' : p.sharing ? ' live' : '');
-    b.disabled = !can;
+    b.disabled = !can && !own;
     if (can) b.onclick = () => choose(p.id);
-    return b;
+    if (own) b.onclick = profile;
+    box.append(b);
+    if (!own && c?.voice && mic) box.append(speechOf(p.id).knob);
+    return box;
   }));
   grid();
 }
@@ -237,7 +257,6 @@ function draw() {
 
 // Uma transmissão na tela: remontagem, decodificador e imagem de cada pessoa.
 const feeds = new Map();
-let heardFrom = NOBODY;
 
 function tile(name, view) {
   const box = document.createElement('div'), tag = document.createElement('span');
@@ -253,8 +272,9 @@ function feed(id) {
   let f = feeds.get(id);
   if (f) return f;
   const canvas = document.createElement('canvas');
-  f = { id, canvas, pen: canvas.getContext('2d', { alpha: false, desynchronized: true }), asm: blank(), dec: null, shown: null, waiting: false, count: 0, fps: 0, begun: now(), keyAsked: 0 };
-  f.box = tile(people.find(p => p.id === id)?.name ?? '', canvas);
+  f = { id, name: people.find(p => p.id === id)?.name ?? '', voice: null, canvas, pen: canvas.getContext('2d', { alpha: false, desynchronized: true }), asm: blank(), dec: null, shown: null, waiting: false, count: 0, fps: 0, begun: now(), keyAsked: 0 };
+  f.box = tile(f.name, canvas);
+  f.box.append(knob(f));
   f.box.onclick = () => choose(id);
   feeds.set(id, f);
   return f;
@@ -266,18 +286,14 @@ function drop1(f) {
   f.dec = null;
   f.shown?.close();
   f.shown = null;
+  if (f.voice) hush(f.voice);
+  f.voice = null;
   f.box.remove();
 }
 
 function watch(w) {
   for (const f of [...feeds.values()]) if (!sees(w, f.id)) drop1(f);
   if (w !== NOBODY) for (const id of live()) if (sees(w, id)) feed(id);
-  const from = w === NOBODY ? NOBODY : w & ~MULTI;
-  if (from !== heardFrom) {
-    heardFrom = from;
-    heard = 0;
-    voice?.port.postMessage(null);
-  }
   if (w === watching) return;
   watching = w;
   if (joined) ping();
@@ -316,6 +332,8 @@ function grid() {
   $('mute').hidden = !feeds.size;
   $('stats').hidden = !feeds.size;
   $('nerdy').hidden = !joined;
+  $('voice').hidden = !joined || !mine || !canSpeak;
+  $('mic').hidden = !mic;
 }
 addEventListener('resize', () => { if (joined) grid(); });
 
@@ -457,7 +475,7 @@ function stats() {
 
 function nerd() {
   const rows = [], mbps = l => `${(l.at(-1) ?? 0).toFixed(1)} Mbps`;
-  for (const f of feeds.values()) rows.push(['Assistindo', `${f.box.lastChild.textContent}, ${f.canvas.width}×${f.canvas.height} @ ${f.fps}`]);
+  for (const f of feeds.values()) rows.push(['Assistindo', `${f.name}, ${f.canvas.width}×${f.canvas.height} @ ${f.fps}`]);
   if (out) {
     rows.push(['Transmitindo', seen() && out.cfg ? `${out.cfg.width}×${out.cfg.height} @ ${out.fps}` : 'ninguém assistindo']);
     rows.push(['Meta de envio', `${(out.rate / 1e6).toFixed(1)} Mbps`]);
@@ -493,7 +511,11 @@ function nerdy() {
 
 // som
 
-let audio, voice, volume, ears, heard = 0, muted = false;
+let audio, volume, muted = false;
+
+// Volume de cada pessoa, pelo apelido: continua valendo se ela sair e voltar.
+const levels = new Map();
+const levelOf = name => levels.get(name) ?? { at: 1, off: false };
 
 // O navegador só libera som depois de um clique: aproveita o ENTRAR.
 async function speaker() {
@@ -502,17 +524,39 @@ async function speaker() {
     audio = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
     await audio.audioWorklet.addModule('/som.js');
     volume = new GainNode(audio, { gain: muted ? 0 : 1 });
-    voice = new AudioWorkletNode(audio, 'som', { numberOfInputs: 0, outputChannelCount: [2] });
-    voice.connect(volume).connect(audio.destination);
-  } catch { voice = null; }
+    volume.connect(audio.destination);
+  } catch { volume = null; }
 }
 
-function hear(m, v) {
-  if (!voice || !window.AudioDecoder) return;
+function voiceOf(name) {
+  const node = new AudioWorkletNode(audio, 'som', { numberOfInputs: 0, outputChannelCount: [2] });
+  const gain = new GainNode(audio);
+  node.connect(gain).connect(volume);
+  const o = { node, gain, heard: 0, dec: null };
+  loud(o, name);
+  return o;
+}
+
+// O ouvido não é linear: ao quadrado, metade da barra soa como metade.
+function loud(o, name) {
+  const l = levelOf(name);
+  o.gain.gain.setTargetAtTime(l.off ? 0 : l.at * l.at, audio.currentTime, 0.01);
+}
+
+function hush(o) {
+  if (o.dec && o.dec.state !== 'closed') o.dec.close();
+  o.node.port.postMessage('fim');
+  o.node.disconnect();
+  o.gain.disconnect();
+}
+
+function hear(f, m, v) {
+  if (!volume || !window.AudioDecoder) return;
+  const o = f.voice ??= voiceOf(f.name);
   const seq = v.getUint32(2), n = v.getUint16(6), now = m.subarray(8, 8 + n), before = m.subarray(8 + n);
-  if (!n || (heard && seq <= heard)) return;
-  if (!ears || ears.state === 'closed') {
-    ears = new AudioDecoder({
+  if (!n || (o.heard && seq <= o.heard)) return;
+  if (!o.dec || o.dec.state === 'closed') {
+    o.dec = new AudioDecoder({
       output: d => {
         const parts = [];
         for (let c = 0; c < Math.min(2, d.numberOfChannels); c++) {
@@ -521,17 +565,45 @@ function hear(m, v) {
           parts.push(a);
         }
         d.close();
-        voice.port.postMessage(parts, parts.map(a => a.buffer));
+        o.node.port.postMessage(parts, parts.map(a => a.buffer));
       },
       error: () => {},
     });
-    ears.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 });
+    o.dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: 2 });
   }
-  const put = (data, at) => ears.decode(new EncodedAudioChunk({ type: 'key', timestamp: at * 10000, data }));
+  const put = (data, at) => o.dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: at * 10000, data }));
   // Perdeu um pacote: ele vem de carona no seguinte.
-  if (heard && seq > heard + 1 && before.length) put(before, seq - 1);
-  heard = seq;
+  if (o.heard && seq > o.heard + 1 && before.length) put(before, seq - 1);
+  o.heard = seq;
   put(now, seq);
+}
+
+const icon = name => {
+  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
+  u.setAttribute('href', name);
+  s.append(u);
+  return s;
+};
+
+function knob(f) {
+  const box = document.createElement('div'), b = document.createElement('button'), r = document.createElement('input');
+  box.className = 'vol';
+  Object.assign(r, { type: 'range', min: 0, max: 100, ariaLabel: `Volume de ${f.name}` });
+  b.ariaLabel = `Silenciar ${f.name}`;
+  b.append(icon('#sound'));
+  const show = () => {
+    const l = levelOf(f.name), off = l.off || !l.at;
+    r.value = off ? 0 : l.at * 100;
+    b.querySelector('use').setAttribute('href', off ? '#quiet' : '#sound');
+    if (f.voice) loud(f.voice, f.name);
+  };
+  r.oninput = () => { levels.set(f.name, { at: r.value / 100, off: false }); show(); };
+  b.onclick = () => { const l = levelOf(f.name), off = l.off || !l.at; levels.set(f.name, { at: l.at || 1, off: !off }); show(); };
+  box.onclick = e => e.stopPropagation();
+  box.append(b, r);
+  show();
+  return box;
 }
 
 $('mute').onclick = () => {
@@ -540,6 +612,193 @@ $('mute').onclick = () => {
   $('mute').querySelector('use').setAttribute('href', muted ? '#quiet' : '#sound');
   $('mute').lastElementChild.textContent = muted ? 'MUDO' : 'SOM';
 };
+
+// perfil: lembrado só se a pessoa quiser
+
+const OUT = 0, TALKING = 1, MUTED = 2, PHOTO = 8000;
+const cards = new Map();
+let mine = null, binding = false;
+try { mine = JSON.parse(localStorage.getItem('perfil')); } catch {}
+
+function keep() {
+  try { mine ? localStorage.setItem('perfil', JSON.stringify(mine)) : localStorage.removeItem('perfil'); } catch {}
+}
+
+function face(photo, name) {
+  const f = document.createElement('span');
+  f.className = 'face';
+  portrait(f, photo, name);
+  return f;
+}
+
+function portrait(f, photo, name) {
+  f.style.backgroundImage = photo ? `url(${photo})` : '';
+  f.textContent = photo ? '' : [...name][0] ?? '';
+}
+
+// Manda aos outros a própria foto e se está na conversa por voz.
+function introduce() {
+  const photo = mine?.photo ? Uint8Array.from(atob(mine.photo.split(',')[1]), c => c.charCodeAt(0)) : [];
+  send(new Uint8Array([10, 0, voiceState(), ...photo]));
+}
+
+function profiled() {
+  keep();
+  document.querySelector('.mine').textContent = mine ? 'Perfil' : 'Lembrar de mim';
+  if (mine) {
+    portrait($('face'), mine.photo, mine.name);
+    $('unpick').hidden = !mine.photo;
+    const hold = !!mine.key || binding;
+    $('open').setAttribute('aria-pressed', !hold);
+    $('hold').setAttribute('aria-pressed', hold);
+    $('bind').hidden = !hold;
+    $('bind').textContent = binding ? 'Aperte uma tecla' : `Tecla: ${mine.key?.replace(/^Key|^Digit/, '')}`;
+  }
+  if (joined) { introduce(); draw(); }
+}
+
+function profile() {
+  mine ??= { name: $('name').value.trim(), photo: '', key: '' };
+  binding = false;
+  profiled();
+  $('card').showModal();
+}
+
+document.querySelector('.mine').onclick = profile;
+$('done').onclick = () => $('card').close();
+$('card').onclose = () => { binding = false; };
+$('forget').onclick = () => { speak(false); mine = null; profiled(); $('card').close(); grid(); };
+$('pick').onclick = () => $('file').click();
+$('unpick').onclick = () => { mine.photo = ''; profiled(); };
+$('open').onclick = () => { binding = false; mine.key = ''; profiled(); };
+$('hold').onclick = () => { binding = !mine.key; profiled(); };
+$('bind').onclick = () => { binding = true; profiled(); };
+$('file').onchange = async () => {
+  const file = $('file').files[0];
+  $('file').value = '';
+  if (!file) return;
+  try {
+    const img = await createImageBitmap(file), side = Math.min(img.width, img.height);
+    const c = Object.assign(document.createElement('canvas'), { width: 160, height: 160 }), p = c.getContext('2d');
+    p.fillStyle = '#241a37';
+    p.fillRect(0, 0, 160, 160);
+    p.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
+    let url;
+    for (const q of [0.85, 0.7, 0.5, 0.3]) {
+      url = c.toDataURL('image/jpeg', q);
+      if (atob(url.split(',')[1]).length <= PHOTO) break;
+    }
+    mine.photo = url;
+    profiled();
+  } catch { say('Não consegui abrir essa foto'); }
+};
+if (mine) $('name').value = mine.name;
+
+// conversa por voz: só entra quem quiser
+
+const canSpeak = !!window.MediaStreamTrackProcessor && !!window.AudioEncoder && !!navigator.mediaDevices?.getUserMedia;
+const speeches = new Map();
+let mic = null, held = false;
+const voiceState = () => (!mic ? OUT : mic.muted ? MUTED : TALKING);
+
+function speechOf(id) {
+  let o = speeches.get(id);
+  if (!o) {
+    const name = people.find(p => p.id === id)?.name ?? '';
+    o = { name: `voz de ${name}`, voice: null, at: -1e9 };
+    o.knob = knob(o).lastChild;
+    speeches.set(id, o);
+  }
+  return o;
+}
+
+function unspeech(id) {
+  const o = speeches.get(id);
+  if (o?.voice) hush(o.voice);
+  speeches.delete(id);
+}
+
+async function speak(on) {
+  if (!on) {
+    mic?.stream.getTracks().forEach(t => t.stop());
+    if (!mic) return;
+    mic = null;
+    for (const id of [...speeches.keys()]) unspeech(id);
+  } else {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+    } catch { return say('Sem acesso ao microfone'); }
+    if (!joined || mic) return stream.getTracks().forEach(t => t.stop());
+    mic = { stream, muted: false, live: false, until: 0 };
+    listen(mic).catch(() => { speak(false); say('Sem acesso ao microfone'); });
+  }
+  $('voice').setAttribute('aria-pressed', !!mic);
+  micro();
+}
+
+function micro() {
+  const on = !!mic && !mic.muted;
+  mic?.stream.getTracks().forEach(t => { t.enabled = on; });
+  $('mic').setAttribute('aria-pressed', on);
+  $('mic').querySelector('use').setAttribute('href', on ? '#micro' : '#nomic');
+  $('mic').lastElementChild.textContent = on ? 'MICROFONE' : 'MUDO';
+  if (joined) { introduce(); draw(); }
+}
+
+async function listen(o) {
+  const reader = new MediaStreamTrackProcessor({ track: o.stream.getAudioTracks()[0] }).readable.getReader();
+  let enc, seq = Math.floor(Date.now() / 10) & 0x7fffffff, last = new Uint8Array(0);
+  for (;;) {
+    const { value: d, done } = await reader.read();
+    if (done || o !== mic) { d?.close(); if (enc && enc.state !== 'closed') enc.close(); return; }
+    try {
+      const a = new Float32Array(d.numberOfFrames);
+      d.copyTo(a, { planeIndex: 0, format: 'f32-planar' });
+      const level = Math.sqrt(a.reduce((s, x) => s + x * x, 0) / a.length);
+      if (mine?.key ? held : level > 0.006) o.until = now() + (mine?.key ? 100 : 400);
+      o.live = !o.muted && now() < o.until;
+      if (!o.live) continue;
+      if (!enc) {
+        enc = new AudioEncoder({
+          output: c => {
+            const part = new Uint8Array(c.byteLength);
+            c.copyTo(part);
+            const m = new Uint8Array(8 + part.length + last.length), v = new DataView(m.buffer);
+            m[0] = 11; m[1] = me;
+            v.setUint32(2, ++seq); v.setUint16(6, part.length);
+            m.set(part, 8); m.set(last, 8 + part.length);
+            last = part;
+            if (o === mic && m.length < 1200) send(m);
+          },
+          error: () => {},
+        });
+        enc.configure({ codec: 'opus', sampleRate: d.sampleRate, numberOfChannels: d.numberOfChannels, bitrate: 40000, opus: { frameDuration: 10000, application: 'voip' } });
+      }
+      enc.encode(d);
+    } finally { d.close(); }
+  }
+}
+
+$('voice').onclick = () => speak(!mic);
+$('mic').onclick = () => { mic.muted = !mic.muted; micro(); };
+addEventListener('keydown', e => {
+  if (binding) {
+    e.preventDefault();
+    binding = false;
+    if (e.code !== 'Escape') mine.key = e.code;
+    profiled();
+  } else if (mic && mine?.key === e.code) held = true;
+}, true);
+addEventListener('keyup', e => { if (mine?.key === e.code) held = false; });
+addEventListener('blur', () => { held = false; });
+setInterval(() => {
+  for (const b of $('people').children) {
+    const id = +b.dataset.id;
+    b.classList.toggle('speaking', id === me ? !!mic?.live : now() - (speeches.get(id)?.at ?? -1e9) < 250);
+  }
+}, 100);
+profiled();
 
 // compartilhar
 
@@ -598,7 +857,7 @@ async function pump(o) {
     const { value: f, done } = await reader.read();
     if (done || o !== out) { f?.close(); return; }
     try {
-            // Fila cheia: melhor pular um quadro que acumular atraso.
+      // Fila cheia: melhor pular um quadro que acumular atraso.
       if (!seen() || !ws || ws.bufferedAmount > o.rate / 8 * 0.15 || o.enc?.encodeQueueSize > 2) continue;
       const w = f.displayWidth & ~1, h = f.displayHeight & ~1;
       if (!o.enc || o.enc.state === 'closed' || o.cfg.width !== w || o.cfg.height !== h) {

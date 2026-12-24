@@ -40,6 +40,8 @@ pub(super) struct Core {
     pub(super) watching: u8,
     pub(super) cache: HashMap<u8, BTreeMap<u32, Cached>>,
     pub(super) asm: HashMap<u8, Assembler>,
+    pub(super) card: Vec<u8>,
+    pub(super) cards: HashMap<u8, Vec<u8>>,
     pub(super) frame: u32,
     pub(super) rate: Rate,
     pub(super) invite: Option<String>,
@@ -137,6 +139,7 @@ impl Core {
             self.status = Status::Open;
             self.joining = None;
             ev.push(Event::Changed);
+            self.introduce(sock);
         }
         self.message(sock, i, msg, ev);
     }
@@ -168,11 +171,20 @@ impl Core {
         from.known.store(true, Relaxed);
         self.links.retain(|l| l.peer.id != slot);
         self.cache.remove(&slot);
+        self.cards.remove(&slot);
         link.peer.id = slot;
         link.peer.name = "...".into();
         self.links.push(link);
         self.message(sock, self.links.len() - 1, msg, ev);
         self.pulse(sock);
+        // A vaga pode ter sido de outra pessoa: apaga a foto dela para todos.
+        self.show_card(sock, slot);
+        self.introduce(sock);
+        for (id, card) in self.cards.clone() {
+            if let Some(l) = self.links.last_mut().filter(|_| id != slot) {
+                l.sure(sock, &[&[message::CARD, id][..], &card].concat());
+            }
+        }
         ev.push(Event::Changed);
     }
 
@@ -212,9 +224,44 @@ impl Core {
                         l.put(sock, p);
                     }
                 }
-                if stream == (self.watching & !MULTI) && stream != self.me {
-                    ev.push(Event::Sound(m[2..].to_vec()));
+                if stream <= GUESTS && sees(self.watching, stream) && stream != self.me {
+                    ev.push(Event::Sound(stream, m[2..].to_vec()));
                 }
+            }
+            // Voz: só entre quem entrou na conversa.
+            Some(message::VOICE) if m.len() > 8 && m.len() < 1200 => {
+                let from = m[1];
+                if self.host {
+                    let p = &self.links[i].peer;
+                    if from != p.id || p.voice != TALKING {
+                        return;
+                    }
+                    for l in &mut self.links {
+                        if l.peer.id != from && l.peer.voice != OUT {
+                            let p = l.seal(&m);
+                            l.put(sock, p);
+                        }
+                    }
+                }
+                if self.card[0] != OUT && from <= GUESTS && from != self.me {
+                    ev.push(Event::Voice(from, m[2..].to_vec()));
+                }
+            }
+            Some(message::CARD) if (3..=3 + PHOTO).contains(&m.len()) && m[2] <= MUTED => {
+                let id = if self.host {
+                    self.links[i].peer.id
+                } else {
+                    m[1]
+                };
+                if id > GUESTS || self.host && !self.links[i].calm() {
+                    return;
+                }
+                self.cards.insert(id, m[2..].to_vec());
+                if self.host {
+                    self.show_card(sock, id);
+                }
+                self.refresh_room();
+                ev.push(Event::Changed);
             }
             Some(message::CHAT) if m.len() >= 7 && m.len() <= 760 => {
                 let id = u32::from_be_bytes(m[2..6].try_into().unwrap());
@@ -258,6 +305,43 @@ impl Core {
                 ev.push(Event::Changed);
             }
             _ => {}
+        }
+    }
+
+    fn show_card(&mut self, sock: &UdpSocket, id: u8) {
+        let card = self.cards.get(&id).map_or(&[OUT][..], |c| c);
+        let m = [&[message::CARD, id][..], card].concat();
+        for l in self.links.iter_mut().filter(|l| l.peer.id != id) {
+            l.sure(sock, &m);
+        }
+    }
+
+    // Manda aos outros a própria foto e se está na conversa por voz.
+    pub(super) fn introduce(&mut self, sock: &UdpSocket) {
+        if self.host {
+            self.cards.insert(0, self.card.clone());
+            self.show_card(sock, 0);
+        } else if let Some(l) = self
+            .links
+            .first_mut()
+            .filter(|_| self.status == Status::Open)
+        {
+            l.sure(sock, &[&[message::CARD, 0][..], &self.card].concat());
+        }
+    }
+
+    fn dress(&mut self) {
+        let (me, none) = (self.me, vec![OUT]);
+        for p in &mut self.room {
+            let c = if p.id == me {
+                &self.card
+            } else {
+                self.cards.get(&p.id).unwrap_or(&none)
+            };
+            p.voice = c[0];
+            if p.photo.as_deref().unwrap_or(&[]) != &c[1..] {
+                p.photo = (c.len() > 1).then(|| c[1..].into());
+            }
         }
     }
 
@@ -357,6 +441,7 @@ impl Core {
                     name: self.name.clone(),
                     sharing,
                     watching,
+                    ..Default::default()
                 });
             }
             let p = l.seal(&m);
@@ -407,13 +492,15 @@ impl Core {
                 sharing: m[at + 1] != 0,
                 watching: m[at + 2],
                 name,
+                ..Default::default()
             });
             at += 4 + n;
         }
         if self.host {
             let p = people.pop()?;
             let id = self.links[i].peer.id;
-            self.links[i].peer = Peer { id, ..p };
+            let voice = self.cards.get(&id).map_or(OUT, |c| c[0]);
+            self.links[i].peer = Peer { id, voice, ..p };
         } else {
             self.me = *m.last()?;
             self.room = people;
@@ -423,11 +510,18 @@ impl Core {
 
     pub(super) fn refresh_room(&mut self) {
         if self.host {
+            let links = &mut self.links;
+            self.cards
+                .retain(|id, _| *id == 0 || links.iter().any(|l| l.peer.id == *id));
+            for l in links {
+                l.peer.voice = self.cards.get(&l.peer.id).map_or(OUT, |c| c[0]);
+            }
             let mut r = vec![Peer {
                 id: 0,
                 name: self.name.clone(),
                 sharing: self.sharing,
                 watching: self.watching,
+                ..Default::default()
             }];
             r.extend(self.links.iter().map(|l| l.peer.clone()));
             r.sort_by_key(|p| p.id);
@@ -439,6 +533,7 @@ impl Core {
                 p.watching = self.watching;
             }
         }
+        self.dress();
     }
 
     pub(super) fn heartbeat(&mut self, sock: &UdpSocket, ev: &mut Vec<Event>) {

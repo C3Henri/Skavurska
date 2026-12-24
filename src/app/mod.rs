@@ -4,16 +4,20 @@ mod field;
 mod nerd;
 mod overlay;
 mod picker;
+mod profile;
 mod session;
 mod stage;
+mod store;
 mod ui;
 mod video;
 mod view;
 #[cfg(test)]
 mod visual_test;
+mod volume;
 mod window;
 
-use crate::media::sound::Player;
+use crate::media::programs::{self, Silent};
+use crate::media::sound::{Player, SPEECH};
 use crate::media::source::{self, Source};
 use crate::net::{self, Status, NOBODY};
 use chat::Pop;
@@ -70,6 +74,18 @@ enum Act {
     Swap,
     Full,
     Mute,
+    Volume(u8),
+    Hush(u8),
+    Programs,
+    Silence(usize),
+    Profile,
+    Forget,
+    Photo,
+    NoPhoto,
+    Talk(bool),
+    Key,
+    Voice,
+    Mic,
     Pop(Pop),
     Emoji(usize),
     Gif(usize),
@@ -95,6 +111,12 @@ struct App {
     scroll: usize,
     picker: Option<Picker>,
     audio: bool,
+    silent: Silent,
+    volumes: volume::Volumes,
+    profile: Option<profile::Profile>,
+    card: profile::Card,
+    voices: u8,
+    sliding: Option<(u8, Rect)>,
     mouse: (f32, f32),
     pressed: Option<Act>,
     hits: std::cell::RefCell<Vec<(Rect, Act)>>,
@@ -115,7 +137,7 @@ struct App {
 impl App {
     unsafe fn new(hwnd: HWND, stage: Stage) -> Self {
         let art = view::art(&stage.canvas);
-        Self {
+        let mut app = Self {
             hwnd,
             stage,
             windowed: None,
@@ -130,6 +152,12 @@ impl App {
             scroll: 0,
             picker: None,
             audio: true,
+            silent: volume::stored(),
+            volumes: Default::default(),
+            profile: None,
+            card: Default::default(),
+            voices: 0,
+            sliding: None,
             mouse: (0., 0.),
             pressed: None,
             hits: Default::default(),
@@ -145,7 +173,14 @@ impl App {
             start: Instant::now(),
             nerd: Default::default(),
             over: overlay::Overlay::new(hwnd).expect("janela do overlay"),
+        };
+        if let Some(p) = profile::Profile::stored() {
+            app.fields[NAME].insert(&p.name, LIMITS[NAME]);
+            app.focus = PASS;
+            app.profile = Some(p);
+            app.profile_changed()
         }
+        app
     }
 
     fn idle(&self) -> bool {
@@ -191,9 +226,16 @@ impl App {
                 self.notify(t);
                 dirty = true
             }
+            if self.session.as_ref().is_some_and(|s| s.deaf_mic()) {
+                self.notify("Sem acesso ao microfone");
+                dirty = true
+            }
+            let now = self.session.as_ref().map_or(0, |s| s.voices());
+            dirty |= std::mem::replace(&mut self.voices, now) != now;
             dirty |= self.chat_sync();
             dirty |= self.measure()
         }
+        dirty |= self.profile_sync();
         if let Some(s) = &self.session {
             dirty |= self.shown == self.idle()
                 || !s.open_now()
@@ -241,8 +283,9 @@ impl App {
             Status::Open if s.back.is_some() => s.returned(),
             _ => {}
         }
-        if changed && s.arrange() {
-            self.player.reset()
+        if changed {
+            s.arrange();
+            self.apply_volumes()
         }
         if moved {
             self.notify("O convite mudou, copie de novo")
@@ -278,9 +321,15 @@ impl App {
             return self.notify(why);
         }
         let link = self.join.then_some(self.fields[LINK].text.as_str());
-        match Session::open(self.hwnd, &self.stage, &self.player, name, pass, link) {
+        let (player, silent) = (&self.player, &self.silent);
+        match Session::open(self.hwnd, &self.stage, player, silent, name, pass, link) {
             Ok(s) => {
                 self.session = Some(s);
+                let typed = self.fields[NAME].text.trim().to_string();
+                if let Some(p) = &mut self.profile {
+                    p.name = typed
+                }
+                self.profile_changed();
                 self.fields[PASS..]
                     .iter_mut()
                     .for_each(|f| *f = Field::default());
@@ -296,6 +345,7 @@ impl App {
         self.player.reset();
         self.fullscreen(false);
         self.picker = None;
+        self.card.open = false;
         self.people = false;
         self.chat = true;
         self.focus = NAME;
@@ -364,12 +414,27 @@ impl App {
                         Focus(i) => (i, s.mode),
                         _ => (s.tiles().get(1).copied().unwrap_or(s.primary), s.mode),
                     };
-                    if s.choose(id, mode) {
-                        self.player.reset()
-                    }
+                    s.choose(id, mode)
                 }
             }
-            Pip(_) | Nothing => {}
+            Hush(id) => self.hush(id),
+            Programs => self.programs(),
+            Silence(i) => self.silence(i),
+            Profile | Forget | Photo | NoPhoto | Talk(_) | Key => self.profile_act(a),
+            Voice => {
+                let key = self.profile.as_ref().map_or(0, |p| p.key);
+                if let Some(s) = &mut self.session {
+                    let on = s.voice() == net::OUT;
+                    s.talk(on, key);
+                    self.people |= on
+                }
+            }
+            Mic => {
+                if let Some(s) = &self.session {
+                    s.mute()
+                }
+            }
+            Pip(_) | Volume(_) | Nothing => {}
             Overlay => self.overlay_toggle(),
             Nerd => self.nerd.open = !self.nerd.open,
             Chat | Pop(_) | Emoji(_) | Gif(_) | Send => self.chat_act(a),
@@ -377,7 +442,9 @@ impl App {
     }
 
     fn typing(&self) -> bool {
-        self.picker.is_none() && (self.session.is_none() || self.chat || self.over.edit)
+        self.picker.is_none()
+            && !self.card.open
+            && (self.session.is_none() || self.chat || self.over.edit)
     }
 
     fn typed(&mut self, ch: u16) {
@@ -397,8 +464,12 @@ impl App {
     }
 
     unsafe fn escape(&mut self) {
-        if self.picker.is_some() {
-            self.picker = None
+        if self.card.open {
+            self.act(Profile)
+        } else if let Some(p) = &mut self.picker {
+            if p.programs.take().is_none() {
+                self.picker = None
+            }
         } else if self.pop != Pop::None {
             self.act(Pop(self.pop))
         } else if self.windowed.is_some() {
@@ -409,6 +480,9 @@ impl App {
     }
 
     unsafe fn key(&mut self, k: VIRTUAL_KEY) {
+        if self.card.binding {
+            return self.bind(k);
+        }
         match k {
             VK_ESCAPE => return self.escape(),
             VK_F11 if self.session.is_some() => {

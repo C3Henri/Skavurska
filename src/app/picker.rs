@@ -1,4 +1,4 @@
-use super::view::{ACTIVE, BG, DIM, GOLD, IVORY, PANEL, WELL};
+use super::view::{ACTIVE, BG, DIM, GOLD, IVORY, PANEL, PINK, WELL};
 use super::*;
 use crate::media::source::{self, Item, Source};
 
@@ -11,6 +11,7 @@ pub(super) struct Picker {
     pub(super) items: Vec<Item>,
     page: usize,
     thumbs: Vec<(usize, isize)>,
+    pub(super) programs: Option<Vec<programs::Program>>,
 }
 
 impl Picker {
@@ -20,6 +21,7 @@ impl Picker {
             items: source::list(),
             page: 0,
             thumbs: vec![],
+            programs: None,
         };
         p.load();
         p
@@ -48,6 +50,18 @@ impl Picker {
     unsafe fn clear(&mut self) {
         for (_, t) in self.thumbs.drain(..) {
             let _ = DwmUnregisterThumbnail(t);
+        }
+    }
+
+    // As prévias são do Windows e ficam por cima de tudo: na outra página, somem.
+    unsafe fn hide(&self) {
+        let props = DWM_THUMBNAIL_PROPERTIES {
+            dwFlags: DWM_TNP_VISIBLE,
+            fVisible: false.into(),
+            ..Default::default()
+        };
+        for (_, t) in &self.thumbs {
+            let _ = DwmUpdateThumbnailProperties(*t, &props);
         }
     }
 
@@ -99,6 +113,10 @@ impl App {
         let b = rc(w / 2. - 422., h / 2. - 246., 844., 492.);
         self.zone(b, Nothing);
         c.fill(b, 20., PANEL);
+        if let Some(list) = &p.programs {
+            p.hide();
+            return self.programs_view(list, b);
+        }
         c.text(
             "O que vai mostrar?",
             Heavy,
@@ -149,6 +167,15 @@ impl App {
             Sound,
             self.audio,
         );
+        let n = self.silent.lock().unwrap().len();
+        if self.audio {
+            let t = match n {
+                0 => "Silenciar programas".into(),
+                1 => "1 programa sem som".into(),
+                _ => format!("{n} programas sem som"),
+            };
+            self.button(rc(b.x + 174., y, 200., 40.), &t, Programs, n > 0)
+        }
         if p.page > 0 {
             self.button(
                 rc(b.x + b.w - 106., y, 38., 38.),
@@ -159,6 +186,62 @@ impl App {
         }
         if p.page + 1 < p.pages() {
             self.button(rc(b.x + b.w - 60., y, 38., 38.), "\u{e76c}", Page(1), false)
+        }
+    }
+
+    unsafe fn programs_view(&self, list: &[programs::Program], b: Rect) {
+        let c = &self.stage.canvas;
+        self.button(
+            rc(b.x + 18., b.y + 16., 40., 40.),
+            "\u{e72b}",
+            Programs,
+            false,
+        );
+        c.text(
+            "Quem fica sem som?",
+            Heavy,
+            23.,
+            b.x + 70.,
+            b.y + 20.,
+            IVORY,
+        );
+        c.text(
+            "Vale ao mostrar a tela inteira. Um navegador silenciado cala todas as abas.",
+            Body,
+            14.,
+            b.x + 26.,
+            b.y + 66.,
+            DIM,
+        );
+        let silent = self.silent.lock().unwrap();
+        for (i, p) in list.iter().take(14).enumerate() {
+            let r = rc(
+                b.x + 22. + (i % 2) as f32 * 404.,
+                b.y + 98. + (i / 2) as f32 * 54.,
+                396.,
+                46.,
+            );
+            let (hot, off) = (self.zone(r, Silence(i)), silent.contains(&p.exe));
+            c.fill(r, 12., if hot { ACTIVE } else { WELL });
+            c.center(
+                if off { "\u{e74f}" } else { "\u{e767}" },
+                Icon,
+                17.,
+                rc(r.x + 6., r.y, 38., r.h),
+                if off { PINK } else { GOLD },
+            );
+            c.clip(rc(r.x + 50., r.y, r.w - 140., r.h));
+            c.text(&p.name, Body, 15., r.x + 50., r.y + 13., IVORY);
+            c.unclip();
+            if off {
+                c.center(
+                    "Sem som",
+                    Body,
+                    13.,
+                    rc(r.x + r.w - 84., r.y, 76., r.h),
+                    PINK,
+                )
+            }
         }
     }
 }

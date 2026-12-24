@@ -175,7 +175,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if app.drag {
                 app.pip = Some(pos())
             }
-            if app.drag || old != app.hit() || idle {
+            app.slide();
+            if app.drag || app.sliding.is_some() || old != app.hit() || idle {
                 app.draw()
             }
         }
@@ -186,11 +187,14 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 app.drag = true;
                 let _ = SetCapture(hwnd);
             }
+            if app.grab() {
+                let _ = SetCapture(hwnd);
+            }
             app.draw()
         }
         WM_LBUTTONUP => {
             app.mouse = pos();
-            if app.drag {
+            if app.drag || app.sliding.take().is_some() {
                 app.drag = false;
                 let _ = ReleaseCapture();
             }
@@ -208,6 +212,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             } else {
                 app.chat_wheel(d)
             }
+            app.draw()
+        }
+        // A tecla de falar pode ser Alt, F10 ou um botão do mouse.
+        WM_SYSKEYDOWN if app.card.binding => {
+            app.bind(VIRTUAL_KEY(wp.0 as _));
+            app.draw()
+        }
+        WM_MBUTTONDOWN | WM_XBUTTONDOWN if app.card.binding => {
+            app.bind(match (msg, wp.0 >> 16) {
+                (WM_MBUTTONDOWN, _) => VK_MBUTTON,
+                (_, 1) => VK_XBUTTON1,
+                _ => VK_XBUTTON2,
+            });
             app.draw()
         }
         WM_KEYDOWN => {

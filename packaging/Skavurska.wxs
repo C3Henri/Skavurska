@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <Wix xmlns="http://schemas.microsoft.com/wix/2006/wi">
- <Product Id="*" Name="Skavurska" Language="1046" Codepage="1252" Version="0.7.0" Manufacturer="Skavurska" UpgradeCode="AC948624-AFA8-4511-99B0-B174D512789B">
+ <Product Id="*" Name="Skavurska" Language="1046" Codepage="1252" Version="0.8.0" Manufacturer="Skavurska" UpgradeCode="AC948624-AFA8-4511-99B0-B174D512789B">
   <Package InstallerVersion="500" Compressed="yes" InstallScope="perUser" InstallPrivileges="limited" Platform="x64" SummaryCodepage="1252"/>
   <MajorUpgrade DowngradeErrorMessage="Já existe uma versão mais recente do Skavurska."/>
   <MediaTemplate EmbedCab="yes"/>

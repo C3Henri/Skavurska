@@ -338,6 +338,28 @@ impl Canvas {
         );
     }
 
+    pub unsafe fn disc(&self, b: &ID2D1Bitmap1, x: f32, y: f32, r: f32) {
+        let size = b.GetSize();
+        let scale = Matrix3x2::scale(r * 2.0 / size.width, r * 2.0 / size.height)
+            * Matrix3x2::translation(x - r, y - r);
+        let look = D2D1_BRUSH_PROPERTIES {
+            opacity: 1.0,
+            transform: scale,
+        };
+        let smooth = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+            interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+            ..Default::default()
+        };
+        if let Ok(brush) = self.ctx.CreateBitmapBrush(b, Some(&smooth), Some(&look)) {
+            let e = D2D1_ELLIPSE {
+                point: v(x, y),
+                radiusX: r,
+                radiusY: r,
+            };
+            self.ctx.FillEllipse(&e, &brush);
+        }
+    }
+
     pub unsafe fn center(&self, s: &str, face: Face, size: f32, r: Rect, c: u32) {
         if let Some(l) = self.layout(s, face, size, 9000.0) {
             let mut m = DWRITE_TEXT_METRICS::default();

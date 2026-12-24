@@ -19,6 +19,10 @@ pub mod message {
     pub const SOUND: u8 = 7;
     pub const CHAT: u8 = 8;
     pub const SEARCH: u8 = 9;
+    // [pessoa][voz][foto em JPEG]
+    pub const CARD: u8 = 10;
+    // Igual ao som da tela: [pessoa][número 4][tamanho 2][agora][anterior]
+    pub const VOICE: u8 = 11;
 }
 
 // Vídeo em cada pacote: cabe em qualquer rota sem ser partido no caminho.
@@ -34,6 +38,12 @@ pub const MULTI: u8 = 128;
 pub fn sees(watching: u8, id: u8) -> bool {
     watching != NOBODY && (watching & MULTI != 0 || watching == id)
 }
+
+// Estado da voz de cada pessoa.
+pub const OUT: u8 = 0;
+pub const TALKING: u8 = 1;
+pub const MUTED: u8 = 2;
+pub const PHOTO: usize = 8_000;
 
 pub const TEXT: u8 = 0;
 pub const GIF: u8 = 1;

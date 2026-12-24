@@ -2,7 +2,9 @@ use super::chat::Chat;
 use super::stage::Stage;
 use super::video::{decoder, Job, Screen, Video};
 use crate::media::capture::{self, Control};
-use crate::media::sound::{self, Player, Target};
+use crate::media::mic::Mic;
+use crate::media::programs::Silent;
+use crate::media::sound::{self, Player, Target, SPEECH};
 use crate::media::source::{self, Source};
 use crate::net::ticket::{self, Ticket};
 use crate::net::{self, Event, Handler, Net, Status, View, NOBODY};
@@ -29,6 +31,11 @@ pub(super) struct Session {
     pub(super) mode: u8,
     auto: bool,
     sound: u8,
+    player: Arc<Player>,
+    silent: Silent,
+    mic: Option<Arc<Mic>>,
+    photo: Vec<u8>,
+    key: u32,
     pub(super) chat: Chat,
     pub(super) live: Option<(Source, bool)>,
     pub(super) back: Option<(Instant, Option<(Source, bool)>)>,
@@ -45,6 +52,7 @@ pub(super) struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        self.talk(false, 0);
         self.share(None);
         self.net.close()
     }
@@ -55,6 +63,7 @@ impl Session {
         hwnd: HWND,
         stage: &Stage,
         player: &Arc<Player>,
+        silent: &Silent,
         name: &str,
         pass: &str,
         link: Option<&str>,
@@ -76,6 +85,11 @@ impl Session {
             view: net.view(),
             net,
             chat: Chat::new(screen.clone()),
+            player: player.clone(),
+            silent: silent.clone(),
+            mic: None,
+            photo: vec![],
+            key: 0,
             screen,
             said,
             videos: HashMap::new(),
@@ -119,7 +133,86 @@ impl Session {
         self.net = net;
         self.view = self.net.view();
         self.select(NOBODY, self.mode);
+        // O microfone falava pela conexão antiga.
+        if let Some(m) = self.mic.take() {
+            m.close();
+            self.mic = Some(Mic::open(
+                self.key,
+                m.muted.load(Relaxed),
+                self.net.speech(),
+            ))
+        }
+        self.show();
         true
+    }
+
+    pub(super) fn own_name(&self) -> &str {
+        &self.name
+    }
+
+    fn show(&self) {
+        self.net.card(self.voice(), &self.photo)
+    }
+
+    pub(super) fn introduce(&mut self, photo: &[u8], key: u32) {
+        (self.photo, self.key) = (photo.into(), key);
+        if let Some(m) = &self.mic {
+            m.key.store(key, Relaxed)
+        }
+        self.show()
+    }
+
+    pub(super) fn voice(&self) -> u8 {
+        match &self.mic {
+            None => net::OUT,
+            Some(m) if m.muted.load(Relaxed) => net::MUTED,
+            Some(_) => net::TALKING,
+        }
+    }
+
+    pub(super) fn speaking(&self) -> bool {
+        self.mic.as_ref().is_some_and(|m| m.live.load(Relaxed))
+    }
+
+    pub(super) fn deaf_mic(&self) -> bool {
+        self.mic
+            .as_ref()
+            .is_some_and(|m| m.broken.swap(false, Relaxed))
+    }
+
+    // Entrar na conversa é escolha da pessoa: fora dela, nada é captado nem ouvido.
+    pub(super) fn talk(&mut self, on: bool, key: u32) {
+        if let Some(m) = self.mic.take() {
+            m.close()
+        }
+        self.key = key;
+        if on {
+            self.mic = Some(Mic::open(key, false, self.net.speech()))
+        } else {
+            self.player.hang_up()
+        }
+        self.show()
+    }
+
+    pub(super) fn mute(&self) {
+        if let Some(m) = &self.mic {
+            m.muted.fetch_xor(true, Relaxed);
+            self.show()
+        }
+    }
+
+    // Quem está falando agora, um bit por pessoa.
+    pub(super) fn voices(&self) -> u8 {
+        let on = |id: u8| {
+            if id == self.view.me {
+                self.speaking()
+            } else {
+                self.player.talking(id)
+            }
+        };
+        (self.view.peers.iter())
+            .filter(|p| p.voice != net::OUT && on(p.id))
+            .fold(0, |v, p| v | 1 << p.id)
     }
 
     pub(super) fn returned(&mut self) {
@@ -164,6 +257,7 @@ impl Session {
             let deaf = ctl.clone();
             sound::capture(
                 target,
+                self.silent.clone(),
                 quiet.clone(),
                 move || deaf.deaf.store(true, Relaxed),
                 self.net.voice(),
@@ -209,7 +303,7 @@ impl Session {
         self.videos.get(&id).map(|v| (&v.bmp, v.size))
     }
 
-    pub(super) fn arrange(&mut self) -> bool {
+    pub(super) fn arrange(&mut self) {
         let n = self.tiles().len();
         self.auto |= n < 2;
         if self.auto {
@@ -220,7 +314,7 @@ impl Session {
         self.select(id, self.mode)
     }
 
-    pub(super) fn choose(&mut self, id: u8, mode: u8) -> bool {
+    pub(super) fn choose(&mut self, id: u8, mode: u8) {
         self.auto = false;
         self.select(id, mode)
     }
@@ -262,7 +356,7 @@ impl Session {
         }
     }
 
-    pub(super) fn select(&mut self, id: u8, mode: u8) -> bool {
+    pub(super) fn select(&mut self, id: u8, mode: u8) {
         (self.primary, self.mode) = (id, mode);
         let sound = if id != self.view.me && id != NOBODY {
             id
@@ -277,11 +371,12 @@ impl Session {
             _ => sound | net::MULTI,
         };
         self.net.watch(w);
+        self.player.listen(w);
         let _ = self.jobs.send(Job::Watch(w));
         let ids = self.streams();
         self.videos
             .retain(|k, _| ids.contains(k) && net::protocol::sees(w, *k));
-        std::mem::replace(&mut self.sound, sound) != sound
+        self.sound = sound;
     }
 
     pub(super) unsafe fn refresh(&mut self, stage: &Stage) {
@@ -329,7 +424,8 @@ fn handler(
                 screen.lost.store(true, Relaxed);
             }
         }
-        Event::Sound(m) => player.feed(&m),
+        Event::Sound(from, m) => player.feed(from, &m),
+        Event::Voice(from, m) => player.feed(from | SPEECH, &m),
         Event::Key => {
             if let Some(c) = &*screen.control.lock().unwrap() {
                 c.key.store(true, Relaxed)

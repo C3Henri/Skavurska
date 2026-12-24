@@ -14,6 +14,8 @@ Requer Windows 10 ou 11 de 64 bits, Direct3D 11 e, para transmitir, uma placa co
 - Vídeo H.264 pela placa de vídeo, até 1080p, acompanhando a taxa do monitor (30 a 360 fps)
 - Taxa de bits que se ajusta à internet, de 2,5 a 80 Mbps
 - Tela inteira ou uma janela
+- Volume por pessoa e escolha de programas que ficam sem som
+- Conversa por voz e perfil com foto, opcionais
 - Chat
 - Overlay
 - Estatísticas

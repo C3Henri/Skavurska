@@ -85,6 +85,9 @@ impl App {
         } else {
             self.home(w, h)
         }
+        if self.card.open {
+            self.profile_view(w, h)
+        }
         if !self.notice.is_empty() {
             let n = c.width(&self.notice, Body, 15.) + 38.;
             let b = rc((w - n) / 2., h - 56., n, 38.);
@@ -167,7 +170,6 @@ impl App {
                 col,
             )
         }
-        c.text("SKAVURSKA", Heavy, 20., x + 55., 25., IVORY)
     }
     pub(super) unsafe fn field(&self, r: Rect, i: usize) {
         let c = &self.stage.canvas;
@@ -222,6 +224,7 @@ impl App {
         let x = w * 0.1;
         let fw = (w * 0.34).min(490.);
         self.logo(w * 0.055);
+        c.text("SKAVURSKA", Heavy, 20., w * 0.055 + 55., 25., IVORY);
         let cy = 0.55 * h;
         let cx = 0.73 * w;
         let rad = (w * 0.184).min(h * 0.32);
@@ -280,6 +283,9 @@ impl App {
                 yy,
                 IVORY,
             );
+            if i == NAME {
+                self.profile_link(x + fw, yy)
+            }
             self.field(rc(x, yy + 24., fw, 45.), i)
         }
         self.pill(
@@ -317,6 +323,25 @@ impl App {
         let mut b = rc(18., 76., w - 36., h - 94.);
         if !full {
             self.logo(24.);
+            // Quem se identificou ganha os botões de voz, à esquerda de Pessoas.
+            let known = self.profile.is_some();
+            let shift = if known { 88. } else { 0. };
+            let busy = match (s.view.me == 0 && !self.people, s.live.is_some()) {
+                (true, true) => 666.,
+                (true, false) => 572.,
+                (false, true) => 504.,
+                _ => 407.,
+            };
+            if w - busy - shift > 230. {
+                c.text("SKAVURSKA", Heavy, 20., 79., 25., IVORY)
+            }
+            if known {
+                let on = s.voice() != net::OUT;
+                self.button(rc(w - 495., 20., 40., 36.), "\u{e717}", Voice, on);
+                if on {
+                    self.mic_button(rc(w - 451., 20., 40., 36.), s)
+                }
+            }
             self.button(rc(w - 407., 20., 40., 36.), "\u{e716}", People, self.people);
             c.text(
                 &s.view.peers.len().to_string(),
@@ -352,7 +377,7 @@ impl App {
                 } else {
                     w - 504.
                 };
-                self.button(rc(x, 19., 86., 38.), "Trocar", Change, true)
+                self.button(rc(x - shift, 19., 86., 38.), "Trocar", Change, true)
             }
             if self.people {
                 c.fill(rc(18., 76., 210., b.h), 16., PANEL);
@@ -367,23 +392,34 @@ impl App {
                     {
                         c.fill(rr, 12., WELL)
                     }
-                    c.oval(
-                        53.,
-                        y + 26.,
-                        17.,
-                        17.,
-                        [PINK, 0x54dcd8, 0xbc9afa, GOLD][i % 4],
-                    );
-                    c.center(
-                        &p.name.chars().take(1).collect::<String>(),
-                        Heavy,
-                        15.,
-                        rc(36., y + 9., 34., 34.),
-                        BG,
-                    );
-                    c.clip(rc(78., y, 112., 50.));
-                    c.text(&p.name, Body, 14., 78., y + 16., IVORY);
+                    let own = p.id == s.view.me;
+                    if own && self.zone(rr, Profile) {
+                        c.fill(rr, 12., WELL)
+                    }
+                    if self.voices & 1 << p.id != 0 {
+                        c.oval(53., y + 26., 20., 20., GOLD)
+                    }
+                    self.avatar(53., y + 26., 17., p.id, &p.name);
+                    // Na conversa, cada um tem a sua barra de volume.
+                    let bar = p.voice != net::OUT && !own && s.voice() != net::OUT;
+                    c.clip(rc(78., y, 96., 50.));
+                    let up = if bar { 7. } else { 16. };
+                    c.text(&p.name, Body, 14., 78., y + up, IVORY);
                     c.unclip();
+                    if bar {
+                        self.voice_volume(rc(70., y + 26., 122., 22.), p.id, &p.name)
+                    }
+                    if p.voice != net::OUT {
+                        let tone = if p.voice == net::MUTED {
+                            0x7d6e94
+                        } else {
+                            GOLD
+                        };
+                        c.center("\u{e720}", Icon, 13., rc(176., y + 6., 20., 20.), tone);
+                        if p.voice == net::MUTED {
+                            c.line(&[(180., y + 10.), (192., y + 22.)], PINK, 2.)
+                        }
+                    }
                     if p.sharing {
                         c.oval(204., y + 25., 5., 5., PINK)
                     }
@@ -413,7 +449,7 @@ impl App {
                 let r = if self.people {
                     rc(28., h - 70., 190., 39.)
                 } else {
-                    rc(w - 572., 19., 148., 38.)
+                    rc(w - 572. - shift, 19., 148., 38.)
                 };
                 if s.view.invite.is_some() {
                     self.button(r, "Copiar convite", Invite, true)
@@ -509,7 +545,10 @@ impl App {
                     rr,
                     if id == s.primary { GOLD } else { IVORY },
                 );
-                c.unclip()
+                c.unclip();
+                if id != s.view.me {
+                    self.volume_view(s, id, b, i == 0)
+                }
             }
         }
         if self.shown {
@@ -522,6 +561,9 @@ impl App {
                 c.center(&t, Body, 13., r, IVORY)
             }
             let mut buttons = vec![];
+            if self.windowed.is_some() && s.voice() != net::OUT {
+                buttons.push(("\u{e720}", Mic))
+            }
             if watching {
                 let quiet = self.player.mute.load(Relaxed);
                 buttons.push((if quiet { "\u{e74f}" } else { "\u{e767}" }, Mute))
@@ -541,12 +583,12 @@ impl App {
             let y = main.y + main.h - 47.;
             c.fill(rc(x, y, len, 42.), 21., BG);
             for (i, (t, a)) in buttons.into_iter().enumerate() {
-                self.button(
-                    rc(x + 4. + 38. * i as f32, y + 3., 36., 36.),
-                    t,
-                    a,
-                    a == Mode(s.mode) || a == Nerd && self.nerd.open,
-                )
+                let r = rc(x + 4. + 38. * i as f32, y + 3., 36., 36.);
+                if a == Mic {
+                    self.mic_button(r, s);
+                    continue;
+                }
+                self.button(r, t, a, a == Mode(s.mode) || a == Nerd && self.nerd.open)
             }
         }
     }

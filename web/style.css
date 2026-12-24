@@ -39,6 +39,9 @@ figure img { position: relative; max-width: 100%; max-height: 100%; }
 .tile { position: relative; min-width: 0; overflow: hidden; border-radius: 10px; background: #000; }
 .tile > canvas, .tile > video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .tile > span { position: absolute; left: 8px; bottom: 8px; padding: 6px 14px; border-radius: 15px; background: var(--bg); font-size: 13px; }
+.vol { position: absolute; right: 8px; top: 8px; display: flex; align-items: center; gap: 4px; padding-right: 14px; border-radius: 17px; background: var(--bg); cursor: default; }
+.vol button { height: 34px; padding: 0 9px; background: none; }
+.vol input { width: 90px; height: 20px; padding: 0; accent-color: var(--gold); }
 :fullscreen.idle #grid { inset: 0; }
 #nerd { position: absolute; left: 24px; top: 74px; padding: 12px 40px 12px 14px; border-radius: 8px; background: #100c1de0; font-size: 13px; z-index: 1; }
 #nerd button { position: absolute; right: 4px; top: 4px; width: 30px; height: 30px; padding: 0; background: none; font-size: 18px; }
@@ -50,6 +53,23 @@ figure img { position: relative; max-width: 100%; max-height: 100%; }
 #top { position: absolute; right: 16px; top: 16px; display: flex; gap: 10px; }
 #bar { position: absolute; left: 16px; right: 16px; bottom: 16px; min-height: 66px; padding: 12px 16px; border-radius: 16px; background: var(--panel); display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 #bar > div { display: flex; flex-wrap: wrap; gap: 12px; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+form .row label { margin: 0; }
+form .row { margin-bottom: 8px; }
+.mine { height: 28px; padding: 0 12px; font-size: 13px; }
+#card { margin: auto; width: 460px; max-width: calc(100% - 32px); padding: 26px; border: 0; border-radius: 20px; background: var(--panel); color: var(--ivory); }
+#card::backdrop { background: #100c1dd0; }
+#card h2 { font-size: 22px; }
+#card .row { margin-top: 20px; justify-content: flex-start; flex-wrap: wrap; }
+#card .row:last-child { justify-content: space-between; }
+#card p { margin-top: 20px; color: var(--dim); font-size: 14px; line-height: 1.4; }
+#face, .face { flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--active) center / cover; color: var(--ivory); }
+#face { width: 96px; height: 96px; font-size: 38px; }
+.face { width: 26px; height: 26px; margin-left: -8px; font-size: 13px; }
+.who { display: flex; align-items: center; gap: 6px; }
+.who input { width: 80px; height: 20px; padding: 0; accent-color: var(--gold); }
+.who.speaking .face { box-shadow: 0 0 0 3px var(--gold); }
+.who svg { width: 15px; height: 15px; }
 .person:disabled { opacity: 1; }
 .person.live { color: var(--ivory); box-shadow: inset 0 0 0 2px var(--pink); }
 .person.on { background: var(--active); color: var(--gold); }
@@ -78,6 +98,6 @@ figure img { position: relative; max-width: 100%; max-height: 100%; }
 
 .talking #grid, .talking #say { right: 352px; }
 .idle { cursor: none; }
-.idle #bar, .idle #stats, .idle #top { visibility: hidden; }
+.idle #bar, .idle #stats, .idle #top, .idle .vol { visibility: hidden; }
 @media (max-width: 900px) { figure { display: none; } }
 @media (max-width: 760px) { .talking #grid, .talking #say { right: 16px; } h1 { font-size: 56px; } }

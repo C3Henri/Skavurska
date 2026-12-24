@@ -81,6 +81,15 @@ unsafe fn fill(a: &mut App, name: &str, link: Option<&str>) {
     }
 }
 
+fn portrait() -> Vec<u8> {
+    let file = std::env::temp_dir().join(format!("skavurska-{}.png", std::process::id()));
+    std::fs::write(&file, include_bytes!("../../web/mascote.png")).unwrap();
+    let jpeg = profile::shrink(&file).unwrap();
+    std::fs::remove_file(&file).unwrap();
+    println!("foto: {} bytes", jpeg.len());
+    jpeg
+}
+
 fn game(secs: u32) -> Option<(std::process::Child, Source)> {
     let exe = std::env::var("SKAVURSKA_BENCH").ok()?;
     let child = std::process::Command::new(exe)
@@ -110,6 +119,22 @@ fn whole_window() {
         let mut a = window();
         a.photo("home");
         assert!(a.art.is_some());
+        // Garante silêncio: aqui passa voz de mentira.
+        a.player.mute.store(true, Relaxed);
+        a.fields[NAME].text = "Luna".into();
+        a.act(Profile);
+        assert!(a.card.open && a.profile.as_ref().unwrap().name == "Luna" && !a.typing());
+        a.photo("profile-new");
+        a.act(Talk(true));
+        assert!(a.card.binding);
+        a.photo("profile-binding");
+        a.key(VK_V);
+        a.profile.as_mut().unwrap().photo = portrait();
+        a.profile_changed();
+        assert!(a.profile.as_ref().unwrap().key == VK_V.0 as u32 && !a.card.binding);
+        a.photo("profile");
+        a.escape();
+        assert!(!a.card.open);
         fill(&mut a, "Luna", Some("https://example.com/#x"));
         a.photo("join");
         a.act(Enter);
@@ -190,7 +215,35 @@ fn whole_window() {
         thread::sleep(Duration::from_secs(1));
         a.act(People);
         a.photo("room");
-        a.act(People);
+        // Os dois entram na conversa por voz; a foto da Luna chega ao Nico.
+        b.act(Voice);
+        assert!(a.room_now().voice() == net::OUT);
+        a.act(Voice);
+        b.until("foto e voz", |b| {
+            let p = &b.room_now().view.peers[0];
+            p.voice == net::TALKING && p.photo.is_some()
+        });
+        a.until("voz do outro", |a| {
+            a.room_now().view.peers[1].voice == net::TALKING
+        });
+        let speak = b.room_now().net.speech();
+        for _ in 0..5 {
+            speak(vec![0xfc; 3]);
+        }
+        a.until("alguém falando", |a| a.voices == 2);
+        a.photo("voice");
+        b.act(Mic);
+        a.until("mudo", |a| a.room_now().view.peers[1].voice == net::MUTED);
+        b.profile_sync();
+        b.people = true;
+        b.photo("voice-guest");
+        b.people = false;
+        a.act(Voice);
+        b.act(Voice);
+        a.until("saiu da voz", |a| {
+            a.room_now().view.peers[1].voice == net::OUT
+        });
+        a.people = false;
         a.act(Pop(Pop::Emoji));
         a.photo("emoji");
         a.act(Chat);
@@ -205,6 +258,20 @@ fn whole_window() {
             .items
             .retain(|i| matches!(i.source, Source::Screen(_)));
         a.photo("picker");
+        // Programas de mentira, pelo mesmo motivo.
+        a.picker.as_mut().unwrap().programs = Some(
+            [("chrome.exe", "Google Chrome"), ("jogo.exe", "Jogo")]
+                .map(|(exe, name)| programs::Program {
+                    exe: exe.into(),
+                    name: name.into(),
+                })
+                .into(),
+        );
+        a.act(Silence(0));
+        assert!(a.silent.lock().unwrap().contains("chrome.exe"));
+        a.photo("programs");
+        a.escape();
+        a.photo("picker-silent");
         a.act(Cancel);
 
         // Queda da rede: o convidado volta sozinho, com a conversa.
@@ -240,6 +307,20 @@ fn whole_window() {
             a.until("medidas", |_| t.elapsed().as_millis() > 2500);
             a.photo("split");
             a.act(Nerd);
+            // Arrasta a barra da Nico e silencia a Bia.
+            a.draw();
+            let find = |a: &App, w: Act| a.hits.borrow().iter().find(|h| h.1 == w).unwrap().0;
+            let (nico, bia) = (b.room_now().view.me, d.room_now().view.me);
+            let r = find(&a, Volume(nico));
+            a.mouse = (r.x + r.w / 2., r.y + r.h / 2.);
+            assert!(a.grab());
+            a.sliding = None;
+            a.act(Hush(bia));
+            assert!(
+                (a.volumes[&("Nico".to_string(), false)].level - 0.5).abs() < 0.02
+                    && a.volumes[&("Bia".to_string(), false)].off
+            );
+            a.photo("volumes");
             a.act(Swap);
             a.act(Mode(2));
             a.until("pip", |a| a.room_now().videos.len() == 2);
@@ -273,14 +354,22 @@ fn whole_window() {
 fn browser_guest() {
     unsafe {
         let mut a = window();
+        a.player.mute.store(true, Relaxed);
         fill(&mut a, "Luna", None);
+        a.act(Profile);
+        a.profile.as_mut().unwrap().photo = portrait();
+        a.act(Profile);
         a.act(Enter);
+        a.act(Voice);
         a.until("endereço", |a| a.room_now().view.invite.is_some());
         println!("LINK {}", a.room_now().net.link().unwrap());
         a.until("navegador entrar", |a| a.room_now().view.peers.len() == 2);
         let (mut load, src) = game(14).expect("SKAVURSKA_BENCH");
         a.session.as_mut().unwrap().share(Some((src, false)));
         a.until("conversa", |a| !a.room_now().chat.lines.is_empty());
+        a.until("voz e foto do navegador", |a| {
+            a.voices & 2 != 0 && a.room_now().view.peers[1].photo.is_some()
+        });
         a.until("imagem do navegador", |a| a.room_now().fps > 10);
         println!("DO NAVEGADOR {} fps", a.room_now().fps);
         a.photo("from-browser");

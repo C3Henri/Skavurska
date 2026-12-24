@@ -100,7 +100,7 @@ fn relay(drop: Option<u32>) {
         &t,
         Arc::new(move |e| match e {
             Event::Frame { data, .. } => g.lock().unwrap().push(data),
-            Event::Sound(_) => *n.lock().unwrap() += 1,
+            Event::Sound(..) => *n.lock().unwrap() += 1,
             _ => {}
         }),
     );
@@ -228,12 +228,15 @@ fn stalled_guest_keeps_the_seat() {
 #[test]
 fn two_streams_at_once() {
     let got = Arc::new(Mutex::new([0u32; 4]));
-    let g = got.clone();
-    let on: Handler = Arc::new(move |e| {
-        if let Event::Frame { stream, data, .. } = e {
+    let heard = Arc::new(Mutex::new([0u32; 4]));
+    let (g, v) = (got.clone(), heard.clone());
+    let on: Handler = Arc::new(move |e| match e {
+        Event::Frame { stream, data, .. } => {
             assert!(data.iter().all(|x| *x == stream));
             g.lock().unwrap()[stream as usize] += 1;
         }
+        Event::Sound(stream, _) => v.lock().unwrap()[stream as usize] += 1,
+        _ => {}
     });
     let (_gate, host, t) = room_with(on);
     let (a, b) = (join("Bia", &t, quiet()), join("Caio", &t, quiet()));
@@ -243,7 +246,9 @@ fn two_streams_at_once() {
     for n in [&a, &b] {
         until("assistindo", || n.probe()().0);
     }
+    let voices = [a.voice(), b.voice()];
     for n in 0..120 {
+        voices.iter().for_each(|v| v(vec![1; 200]));
         for s in [&a, &b] {
             let data = vec![s.view().me; 9000];
             let key = n % 30 == 0;
@@ -253,8 +258,10 @@ fn two_streams_at_once() {
     }
     thread::sleep(Duration::from_millis(300));
     let got = got.lock().unwrap();
-    println!("duas transmissões: {got:?}");
+    let heard = heard.lock().unwrap();
+    println!("duas transmissões: {got:?}, som {heard:?}");
     assert!(got[1] > 110 && got[2] > 110);
+    assert!(heard[1] > 110 && heard[2] > 110, "ouve as duas pessoas");
 }
 
 type Heard = Arc<Mutex<Vec<(u8, u8, Vec<u8>)>>>;
@@ -399,4 +406,55 @@ fn serves_the_browser_page_and_nothing_else() {
         assert!(get(f).starts_with("HTTP/1.1 404"), "{f}");
     }
     assert_eq!(ask(port(&t), "POST / HTTP/1.1\r\n\r\n"), "");
+}
+
+#[test]
+fn cards_and_speech_reach_only_who_joined() {
+    let heard: [Arc<Mutex<u32>>; 3] = Default::default();
+    let on = |i: usize| -> Handler {
+        let n = heard[i].clone();
+        Arc::new(move |e| {
+            if let Event::Voice(from, _) = e {
+                assert_eq!(from, 1);
+                *n.lock().unwrap() += 1;
+            }
+        })
+    };
+    let (_gate, host, t) = room_with(on(0));
+    host.card(MUTED, b"foto da Ana");
+    let a = join("Bia", &t, quiet());
+    a.card(TALKING, b"foto da Bia");
+    let (b, c) = (join("Caio", &t, on(1)), join("Davi", &t, on(2)));
+    b.card(MUTED, &[]);
+    let shows = |n: &Net| {
+        let p = n.view().peers;
+        p.len() == 4
+            && p[0].photo.as_deref() == Some(b"foto da Ana")
+            && p[1].photo.as_deref() == Some(b"foto da Bia")
+            && p[3].photo.is_none()
+            && p.iter().map(|p| p.voice).eq([MUTED, TALKING, MUTED, OUT])
+    };
+    until("todos com foto e voz", || {
+        [&host, &a, &b, &c].iter().all(|n| shows(n))
+    });
+    let (speak, mute) = (a.speech(), b.speech());
+    for _ in 0..50 {
+        speak(vec![1; 60]);
+        // Quem está mudo não consegue mandar.
+        mute(vec![1; 60]);
+        thread::sleep(Duration::from_millis(2));
+    }
+    thread::sleep(Duration::from_millis(200));
+    let got: Vec<u32> = heard.iter().map(|n| *n.lock().unwrap()).collect();
+    assert_eq!(got, [50, 50, 0]);
+
+    // Quem ocupa a vaga depois não herda a foto.
+    a.close();
+    until("Bia saiu", || c.view().peers.len() == 3);
+    let d = join("Edu", &t, quiet());
+    assert!(d.view().me == 1 || d.view().me == NOBODY);
+    until("vaga limpa", || {
+        let p = c.view().peers;
+        p.len() == 4 && p[1].name == "Edu" && p[1].photo.is_none() && p[1].voice == OUT
+    });
 }

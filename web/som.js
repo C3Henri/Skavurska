@@ -4,8 +4,9 @@ class Som extends AudioWorkletProcessor {
   constructor() {
     super();
     this.clear();
+    this.live = true;
     this.port.onmessage = e => {
-      if (!e.data) return this.clear();
+      if (e.data === 'fim') { this.live = false; return; }
       this.parts.push(e.data);
       this.size += e.data[0].length;
       while (this.size > SPARE * 5 && this.parts.length > 1) this.drop();
@@ -14,6 +15,7 @@ class Som extends AudioWorkletProcessor {
   clear() { this.parts = []; this.size = 0; this.at = 0; this.on = false; }
   drop() { this.size -= this.parts.shift()[0].length; this.at = 0; }
   process(_, [out]) {
+    if (!this.live) return false;
     if (!this.on && this.size < SPARE) return true;
     this.on = true;
     const step = 1 + Math.max(-0.01, Math.min(0.01, (this.size - this.at - SPARE) / SPARE * 0.005));

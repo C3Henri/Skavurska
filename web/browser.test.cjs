@@ -21,7 +21,7 @@ async function link() {
 
 (async () => {
   const url = await link();
-  browser = await chromium.launch({ channel: 'chrome', headless: true });
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', '--mute-audio'] });
   const p = await browser.newPage({ viewport: { width: 1280, height: 760 } });
   p.setDefaultTimeout(10000);
   const errors = [];
@@ -45,6 +45,17 @@ async function link() {
   assert(!p.url().includes('#'), 'a chave ficou na barra de endereço');
   await photo('home');
   await p.fill('#name', 'Nico');
+  await p.click('.mine');
+  const [pick] = await Promise.all([p.waitForEvent('filechooser'), p.click('#pick')]);
+  await pick.setFiles(`${__dirname}/mascote.png`);
+  await p.locator('#unpick').waitFor();
+  await p.click('#hold');
+  await p.keyboard.press('v');
+  assert.equal(await p.textContent('#bind'), 'Tecla: V');
+  await photo('profile');
+  await p.click('#done');
+  await p.reload();
+  assert.equal(await p.inputValue('#name'), 'Nico', 'lembrado');
   await p.fill('#pass', 'errada');
   await p.click('#enter');
   await p.getByText('Senha errada').waitFor();
@@ -52,6 +63,13 @@ async function link() {
   await p.click('#enter');
   await p.locator('#room').waitFor();
   await p.locator('#grid canvas').waitFor();
+  await p.click('#voice');
+  await p.locator('#mic').waitFor();
+  await p.locator('.who input').waitFor();  // volume da voz da Luna
+  await p.evaluate(() => { const get = document.querySelector('.who .face').style.backgroundImage; if (!get) throw new Error('sem foto'); });
+  assert(!await p.evaluate(() => mic.live), 'sem apertar, não fala');
+  await p.keyboard.down('v');
+  await p.waitForFunction(() => mic.live);
   await p.click('#talk');
   await p.fill('#msg', 'oi <b>daqui</b>');
   await p.press('#msg', 'Enter');
@@ -61,7 +79,15 @@ async function link() {
   await p.click('#nerdy');
   await p.waitForTimeout(2200);
   const stats = await p.textContent('#stats');
+  assert.equal(await p.evaluate(() => document.querySelector('#grid canvas').width), 1920, 'imagem na tela');
   await photo('room');
+  await p.keyboard.up('v');
+  await p.locator('.vol input').fill('50');
+  assert.equal(await p.evaluate(() => levels.get('Luna').at), 0.5);
+  await p.locator('.vol button').click();
+  assert.equal(await p.locator('.vol input').inputValue(), '0', 'silenciado');
+  await p.locator('.vol button').click();
+  assert.equal(await p.locator('.vol input').inputValue(), '50', 'volta ao volume de antes');
   await p.mouse.move(400, 300);  // a barra some com o mouse parado
   await p.mouse.move(420, 320);
   await p.click('#share');
@@ -75,7 +101,7 @@ async function link() {
   await p.locator('#home').waitFor();
   console.log('no navegador:', stats);
   assert(parseInt(stats) > 20, stats);
-  assert.deepEqual(errors, []);
+  assert.deepEqual(errors, [], errors.join('\n'));
   assert.equal(await done, 0, out);
   console.log(out.match(/DO NAVEGADOR.*/)[0]);
 })().catch(e => { console.error(e, out); process.exitCode = 1; host.kill(); })

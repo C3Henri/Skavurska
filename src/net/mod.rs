@@ -16,7 +16,7 @@ use door::Door;
 pub use gate::shutdown;
 use gate::{Gate, Tell};
 use protocol::{message, packet, sees, CHUNK, HEAD, MAX_CHUNKS, VERSION};
-pub use protocol::{GIF, MULTI, NOBODY, TEXT};
+pub use protocol::{GIF, MULTI, MUTED, NOBODY, OUT, PHOTO, TALKING, TEXT};
 use rate::Rate;
 use room::{Cached, Core, Joining};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -46,6 +46,8 @@ pub struct Peer {
     pub name: String,
     pub sharing: bool,
     pub watching: u8,
+    pub voice: u8,
+    pub photo: Option<Arc<[u8]>>,
 }
 
 #[derive(Clone)]
@@ -72,7 +74,8 @@ pub enum Event {
     Changed,
     Frame { stream: u8, data: Vec<u8>, ts: u32 },
     Key,
-    Sound(Vec<u8>),
+    Sound(u8, Vec<u8>),
+    Voice(u8, Vec<u8>),
     Chat(u8, u8, Vec<u8>),
 }
 
@@ -181,8 +184,8 @@ impl Net {
             room: vec![Peer {
                 id: 0,
                 name: name.clone(),
-                sharing: false,
                 watching: NOBODY,
+                ..Default::default()
             }],
             name,
             joining,
@@ -190,6 +193,8 @@ impl Net {
             watching: NOBODY,
             cache: HashMap::new(),
             asm: HashMap::new(),
+            card: vec![OUT],
+            cards: HashMap::new(),
             frame: (unix.as_millis() / 4) as u32 & 0x7fff_ffff,
             rate: Rate::new(),
             invite: None,
@@ -335,22 +340,36 @@ impl Net {
         }
     }
 
+    pub fn card(&self, voice: u8, photo: &[u8]) {
+        let mut c = self.core.lock().unwrap();
+        c.card = [&[voice], photo].concat();
+        c.introduce(&self.sock);
+        c.refresh_room();
+    }
+
     pub fn voice(&self) -> impl Fn(Vec<u8>) + Send + 'static {
+        self.pipe(message::SOUND)
+    }
+
+    pub fn speech(&self) -> impl Fn(Vec<u8>) + Send + 'static {
+        self.pipe(message::VOICE)
+    }
+
+    fn pipe(&self, kind: u8) -> impl Fn(Vec<u8>) + Send + 'static {
         let (core, sock) = (self.core.clone(), self.sock.clone());
         let pack = Mutex::new(crate::media::sound::Packer::default());
         move |p| {
             let body = pack.lock().unwrap().pack(p);
             let mut c = core.lock().unwrap();
-            if c.me == NOBODY || !c.sharing {
+            let speech = kind == message::VOICE;
+            if c.me == NOBODY || !(speech && c.card[0] == TALKING || !speech && c.sharing) {
                 return;
             }
             let (host, me) = (c.host, c.me);
-            let m = [&[message::SOUND, me][..], &body].concat();
-            for l in c
-                .links
-                .iter_mut()
-                .filter(|l| !host || sees(l.peer.watching, me))
-            {
+            let m = [&[kind, me][..], &body].concat();
+            for l in c.links.iter_mut().filter(|l| {
+                !host || speech && l.peer.voice != OUT || !speech && sees(l.peer.watching, me)
+            }) {
                 let p = l.seal(&m);
                 l.put(&sock, p);
             }
