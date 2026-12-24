@@ -84,6 +84,7 @@ enum Act {
     NoPhoto,
     Talk(bool),
     Key,
+    Raw,
     Voice,
     Mic,
     Pop(Pop),
@@ -420,12 +421,11 @@ impl App {
             Hush(id) => self.hush(id),
             Programs => self.programs(),
             Silence(i) => self.silence(i),
-            Profile | Forget | Photo | NoPhoto | Talk(_) | Key => self.profile_act(a),
+            Profile | Forget | Photo | NoPhoto | Talk(_) | Key | Raw => self.profile_act(a),
             Voice => {
-                let key = self.profile.as_ref().map_or(0, |p| p.key);
                 if let Some(s) = &mut self.session {
                     let on = s.voice() == net::OUT;
-                    s.talk(on, key);
+                    s.talk(on);
                     self.people |= on
                 }
             }

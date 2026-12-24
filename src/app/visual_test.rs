@@ -133,6 +133,10 @@ fn whole_window() {
         a.profile_changed();
         assert!(a.profile.as_ref().unwrap().key == VK_V.0 as u32 && !a.card.binding);
         a.photo("profile");
+        a.act(Raw);
+        assert!(a.profile.as_ref().unwrap().raw);
+        a.photo("profile-raw");
+        a.act(Raw);
         a.escape();
         assert!(!a.card.open);
         fill(&mut a, "Luna", Some("https://example.com/#x"));
@@ -231,6 +235,25 @@ fn whole_window() {
             speak(vec![0xfc; 3]);
         }
         a.until("alguém falando", |a| a.voices == 2);
+        a.draw();
+        let r = a
+            .hits
+            .borrow()
+            .iter()
+            .find(|h| h.1 == Volume(1 | SPEECH))
+            .unwrap()
+            .0;
+        for (x, level) in [
+            (r.x + r.w - 1., 2.),
+            (r.x + r.w / 2. + 2., 1.),
+            (r.x + r.w * 0.7, 1.5),
+        ] {
+            a.mouse = (x, r.y + r.h / 2.);
+            assert!(a.grab());
+            a.sliding = None;
+            let now = a.volumes[&("Nico".to_string(), true)].level;
+            assert!((now - level).abs() < 0.1, "{now} {level}");
+        }
         a.photo("voice");
         b.act(Mic);
         a.until("mudo", |a| a.room_now().view.peers[1].voice == net::MUTED);

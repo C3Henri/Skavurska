@@ -15,6 +15,8 @@ pub(super) struct Profile {
     pub(super) photo: Vec<u8>,
     // Tecla de apertar para falar; 0 é o modo normal.
     pub(super) key: u32,
+    // Voz sem cancelamento de eco e ruído.
+    pub(super) raw: bool,
 }
 
 #[derive(Default)]
@@ -34,12 +36,14 @@ impl Profile {
             name: name.chars().take(LIMITS[NAME]).collect(),
             photo: store::read("Photo").unwrap_or_default(),
             key: key.unwrap_or(0),
+            raw: store::read("Raw").is_some_and(|b| b == [1]),
         })
     }
 
     fn keep(&self) {
         store::write("Name", self.name.as_bytes());
         store::write("Talk", &self.key.to_le_bytes());
+        store::write("Raw", &[self.raw as u8]);
         if self.photo.is_empty() {
             store::forget("Photo")
         } else {
@@ -124,7 +128,7 @@ impl App {
         p.keep();
         self.card.mine = face(&self.stage.canvas, &p.photo);
         if let Some(s) = &mut self.session {
-            s.introduce(&p.photo, p.key)
+            s.introduce(&p.photo, p.key, p.raw)
         }
     }
 
@@ -148,12 +152,12 @@ impl App {
             Forget => {
                 self.profile = None;
                 self.card = Default::default();
-                ["Name", "Talk", "Photo"]
+                ["Name", "Talk", "Raw", "Photo"]
                     .into_iter()
                     .for_each(store::forget);
                 if let Some(s) = &mut self.session {
-                    s.talk(false, 0);
-                    s.introduce(&[], 0)
+                    s.talk(false);
+                    s.introduce(&[], 0, false)
                 }
             }
             Photo if self.card.choosing.is_none() => {
@@ -183,6 +187,12 @@ impl App {
                 }
             }
             Key => self.card.binding = !self.card.binding,
+            Raw => {
+                if let Some(p) = &mut self.profile {
+                    p.raw = !p.raw
+                }
+                self.profile_changed()
+            }
             _ => {}
         }
     }
@@ -276,7 +286,7 @@ impl App {
         let c = &self.stage.canvas;
         self.zone(rc(0., 0., w, h), Profile);
         c.shade(rc(0., 0., w, h), BG, 0.83);
-        let b = rc(w / 2. - 290., h / 2. - 170., 580., 340.);
+        let b = rc(w / 2. - 290., h / 2. - 195., 580., 390.);
         self.zone(b, Nothing);
         c.fill(b, 20., PANEL);
         c.text("Seu perfil", Heavy, 23., b.x + 26., b.y + 20., IVORY);
@@ -311,8 +321,14 @@ impl App {
             let t = "O microfone abre sozinho quando você fala.";
             c.para(t, 14., rc(x, b.y + 160., 296., 40.), DIM)
         }
-        let t = "Apelido, foto e tecla ficam só neste PC. Quem está na sala vê a foto.";
-        c.para(t, 14., rc(x, b.y + 222., 300., 44.), DIM);
+        let t = if p.raw {
+            "Sem cancelar eco e ruído"
+        } else {
+            "Cancelando eco e ruído"
+        };
+        self.button(rc(x, b.y + 214., 296., 38.), t, Raw, !p.raw);
+        let t = "Apelido, foto e voz ficam só neste PC. Quem está na sala vê a foto.";
+        c.para(t, 14., rc(x, b.y + 270., 300., 44.), DIM);
         let r = rc(b.x + b.w - 176., b.y + b.h - 56., 150., 36.);
         self.button(r, "Esquecer de mim", Forget, false)
     }

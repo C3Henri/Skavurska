@@ -4,6 +4,15 @@ use std::collections::{BTreeSet, HashMap};
 
 const EDGE: f32 = 8.;
 
+// Uma voz pode passar do normal, para quem tem microfone fraco.
+fn top(channel: u8) -> f32 {
+    if channel & SPEECH != 0 {
+        2.
+    } else {
+        1.
+    }
+}
+
 // Pelo apelido, para continuar valendo se a pessoa sair e voltar. O segundo
 // campo separa a voz do som da tela.
 pub(super) type Volumes = HashMap<(String, bool), Volume>;
@@ -81,12 +90,12 @@ impl App {
     pub(super) fn slide(&mut self) {
         if let Some((id, r)) = self.sliding {
             let x = (self.mouse.0 - r.x - EDGE) / (r.w - EDGE * 2.);
-            self.adjust(id, |v| {
-                *v = Volume {
-                    level: x.clamp(0., 1.),
-                    off: false,
-                }
-            })
+            let mut level = x.clamp(0., 1.) * top(id);
+            // Fica fácil voltar ao normal.
+            if (level - 1.).abs() < 0.06 {
+                level = 1.
+            }
+            self.adjust(id, |v| *v = Volume { level, off: false })
         }
     }
 
@@ -127,7 +136,11 @@ impl App {
         let off = v.off || v.level == 0.;
         let hot = self.zone(r, Volume(channel)) || self.sliding.is_some_and(|x| x.0 == channel);
         let (x, y, len) = (r.x + EDGE, r.y + r.h / 2. - 2., r.w - EDGE * 2.);
-        let at = if off { 0. } else { v.level * len };
+        let at = if off {
+            0.
+        } else {
+            v.level / top(channel) * len
+        };
         c.fill(rc(x, y, len, 4.), 2., ACTIVE);
         c.fill(rc(x, y, at, 4.), 2., GOLD);
         let size = if hot { 8. } else { 6. };
@@ -136,7 +149,11 @@ impl App {
 
     pub(super) unsafe fn voice_volume(&self, r: Rect, id: u8, name: &str) {
         let channel = id | SPEECH;
-        self.slider(r, channel, self.volume_of(name.into(), channel))
+        let v = self.volume_of(name.into(), channel);
+        self.slider(r, channel, v);
+        let t = format!("{}%", if v.off { 0. } else { v.level * 100. }.round());
+        let b = rc(r.x + r.w - 6., r.y, 40., r.h);
+        self.stage.canvas.center(&t, Body, 12., b, IVORY)
     }
 
     pub(super) unsafe fn programs(&mut self) {

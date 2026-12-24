@@ -14,8 +14,8 @@ Requer Windows 10 ou 11 de 64 bits, Direct3D 11 e, para transmitir, uma placa co
 - Vídeo H.264 pela placa de vídeo, até 1080p, acompanhando a taxa do monitor (30 a 360 fps)
 - Taxa de bits que se ajusta à internet, de 2,5 a 80 Mbps
 - Tela inteira ou uma janela
-- Volume por pessoa e escolha de programas que ficam sem som
-- Conversa por voz e perfil com foto, opcionais
+- Volume por pessoa, com as vozes até 200%, e escolha de programas que ficam sem som
+- Conversa por voz, com ou sem cancelamento de eco e ruído, e perfil com foto; os dois são opcionais
 - Chat
 - Overlay
 - Estatísticas
@@ -71,4 +71,4 @@ O script baixa o `cloudflared` e o WiX em versões fixadas, confere o SHA-256 do
 
 ## Licença
 
-Código sob a licença MIT. As fontes e o `cloudflared` têm donos próprios.
+Código sob a licença MIT. As fontes, o `cloudflared` e o processador de voz têm donos próprios; as licenças estão em `assets`.

@@ -528,11 +528,20 @@ async function speaker() {
   } catch { volume = null; }
 }
 
-function voiceOf(name) {
+// Voz aumentada não estoura: perto do máximo, sobe cada vez menos. A curva só
+// aceita de -1 a 1, então o som entra nela dividido por LOUDEST.
+const LOUDEST = 4, KNEE = 0.7;
+const curve = Float32Array.from({ length: 8193 }, (_, i) => {
+  const x = (i / 4096 - 1) * LOUDEST, a = Math.abs(x);
+  return a <= KNEE ? x : Math.sign(x) * (KNEE + (1 - KNEE) * Math.tanh((a - KNEE) / (1 - KNEE)));
+});
+
+function voiceOf({ name, top }) {
   const node = new AudioWorkletNode(audio, 'som', { numberOfInputs: 0, outputChannelCount: [2] });
   const gain = new GainNode(audio);
-  node.connect(gain).connect(volume);
-  const o = { node, gain, heard: 0, dec: null };
+  const o = { node, gain, heard: 0, dec: null, scale: top > 1 ? LOUDEST : 1 };
+  if (top > 1) node.connect(gain).connect(new WaveShaperNode(audio, { curve })).connect(volume);
+  else node.connect(gain).connect(volume);
   loud(o, name);
   return o;
 }
@@ -540,7 +549,7 @@ function voiceOf(name) {
 // O ouvido não é linear: ao quadrado, metade da barra soa como metade.
 function loud(o, name) {
   const l = levelOf(name);
-  o.gain.gain.setTargetAtTime(l.off ? 0 : l.at * l.at, audio.currentTime, 0.01);
+  o.gain.gain.setTargetAtTime(l.off ? 0 : l.at * l.at / o.scale, audio.currentTime, 0.01);
 }
 
 function hush(o) {
@@ -552,7 +561,7 @@ function hush(o) {
 
 function hear(f, m, v) {
   if (!volume || !window.AudioDecoder) return;
-  const o = f.voice ??= voiceOf(f.name);
+  const o = f.voice ??= voiceOf(f);
   const seq = v.getUint32(2), n = v.getUint16(6), now = m.subarray(8, 8 + n), before = m.subarray(8 + n);
   if (!n || (o.heard && seq <= o.heard)) return;
   if (!o.dec || o.dec.state === 'closed') {
@@ -589,16 +598,18 @@ const icon = name => {
 function knob(f) {
   const box = document.createElement('div'), b = document.createElement('button'), r = document.createElement('input');
   box.className = 'vol';
-  Object.assign(r, { type: 'range', min: 0, max: 100, ariaLabel: `Volume de ${f.name}` });
+  Object.assign(r, { type: 'range', min: 0, max: (f.top ?? 1) * 100, ariaLabel: `Volume de ${f.name}` });
   b.ariaLabel = `Silenciar ${f.name}`;
   b.append(icon('#sound'));
   const show = () => {
     const l = levelOf(f.name), off = l.off || !l.at;
     r.value = off ? 0 : l.at * 100;
+    r.title = `${r.value}%`;
     b.querySelector('use').setAttribute('href', off ? '#quiet' : '#sound');
     if (f.voice) loud(f.voice, f.name);
   };
-  r.oninput = () => { levels.set(f.name, { at: r.value / 100, off: false }); show(); };
+  // Fica fácil voltar ao normal.
+  r.oninput = () => { levels.set(f.name, { at: f.top && Math.abs(r.value - 100) < 6 ? 1 : r.value / 100, off: false }); show(); };
   b.onclick = () => { const l = levelOf(f.name), off = l.off || !l.at; levels.set(f.name, { at: l.at || 1, off: !off }); show(); };
   box.onclick = e => e.stopPropagation();
   box.append(b, r);
@@ -651,6 +662,7 @@ function profiled() {
     const hold = !!mine.key || binding;
     $('open').setAttribute('aria-pressed', !hold);
     $('hold').setAttribute('aria-pressed', hold);
+    $('clean').setAttribute('aria-pressed', !mine.raw);
     $('bind').hidden = !hold;
     $('bind').textContent = binding ? 'Aperte uma tecla' : `Tecla: ${mine.key?.replace(/^Key|^Digit/, '')}`;
   }
@@ -672,6 +684,15 @@ $('pick').onclick = () => $('file').click();
 $('unpick').onclick = () => { mine.photo = ''; profiled(); };
 $('open').onclick = () => { binding = false; mine.key = ''; profiled(); };
 $('hold').onclick = () => { binding = !mine.key; profiled(); };
+$('clean').onclick = async () => {
+  mine.raw = !mine.raw;
+  profiled();
+  // O navegador só aplica a escolha ao abrir o microfone de novo.
+  if (!mic) return;
+  const { muted } = mic;
+  await speak(false);
+  await speak(true, muted);
+};
 $('bind').onclick = () => { binding = true; profiled(); };
 $('file').onchange = async () => {
   const file = $('file').files[0];
@@ -705,7 +726,7 @@ function speechOf(id) {
   let o = speeches.get(id);
   if (!o) {
     const name = people.find(p => p.id === id)?.name ?? '';
-    o = { name: `voz de ${name}`, voice: null, at: -1e9 };
+    o = { name: `voz de ${name}`, top: 2, voice: null, at: -1e9 };
     o.knob = knob(o).lastChild;
     speeches.set(id, o);
   }
@@ -718,7 +739,7 @@ function unspeech(id) {
   speeches.delete(id);
 }
 
-async function speak(on) {
+async function speak(on, muted = false) {
   if (!on) {
     mic?.stream.getTracks().forEach(t => t.stop());
     if (!mic) return;
@@ -727,10 +748,10 @@ async function speak(on) {
   } else {
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: !mine?.raw, noiseSuppression: !mine?.raw, autoGainControl: !mine?.raw, channelCount: 1 } });
     } catch { return say('Sem acesso ao microfone'); }
     if (!joined || mic) return stream.getTracks().forEach(t => t.stop());
-    mic = { stream, muted: false, live: false, until: 0 };
+    mic = { stream, muted, live: false, until: 0 };
     listen(mic).catch(() => { speak(false); say('Sem acesso ao microfone'); });
   }
   $('voice').setAttribute('aria-pressed', !!mic);

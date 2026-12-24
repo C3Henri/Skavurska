@@ -158,6 +158,29 @@ impl Tap {
         Self::start(mic.Activate(CLSCTX_ALL, None)?, 0, 1_000_000)
     }
 
+    // Tudo o que sai nas caixas: é o que o microfone pode ouvir de volta.
+    pub(super) unsafe fn speakers() -> Result<Self> {
+        let list: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
+        let out = list.GetDefaultAudioEndpoint(eRender, eConsole)?;
+        let client = out.Activate(CLSCTX_ALL, None)?;
+        Self::start(client, AUDCLNT_STREAMFLAGS_LOOPBACK, 1_000_000)
+    }
+
+    pub(super) unsafe fn devices() -> [Option<String>; 2] {
+        [eCapture, eRender].map(|flow| {
+            let list: IMMDeviceEnumerator =
+                CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+            let id = list
+                .GetDefaultAudioEndpoint(flow, eConsole)
+                .ok()?
+                .GetId()
+                .ok()?;
+            let text = id.to_string().ok();
+            CoTaskMemFree(Some(id.0 as _));
+            text
+        })
+    }
+
     pub(super) unsafe fn wait(&self) {
         self.bell.wait(100)
     }
@@ -199,6 +222,18 @@ impl Tap {
             self.from.ReleaseBuffer(n)?;
         }
         Ok(())
+    }
+
+    // Sem a folga de `mix`: a referência do eco não pode chegar depois dele.
+    pub(super) fn part(&mut self) -> Vec<f32> {
+        const LATE: usize = PART * 2 * 8;
+        if self.pcm.len() > LATE {
+            self.pcm.drain(..self.pcm.len() - PART * 2);
+        }
+        let n = self.pcm.len().min(PART * 2);
+        let mut out: Vec<f32> = self.pcm.drain(..n).collect();
+        out.resize(PART * 2, 0.0);
+        out
     }
 
     // Soma em `out`, com 20 ms de folga para os programas não picotarem.
@@ -506,8 +541,10 @@ impl Queue {
             let (a, b, t) = (self.buf[0], self.buf[1], self.at as f32);
             // Muda aos poucos: um salto no volume estala.
             self.level += (gain - self.level) * 0.005;
-            o[0] += (a[0] + (b[0] - a[0]) * t) * self.level;
-            o[1] += (a[1] + (b[1] - a[1]) * t) * self.level;
+            for (c, o) in o.iter_mut().enumerate() {
+                let x = (a[c] + (b[c] - a[c]) * t) * self.level;
+                *o += if self.level > 1.0 { soft(x) } else { x };
+            }
             let late = (self.buf.len() as f64 - SPARE as f64) / SPARE as f64;
             self.at += 1.0 + (late * 0.005).clamp(-0.01, 0.01);
             while self.at >= 1.0 {
@@ -525,6 +562,16 @@ pub const SPEECH: u8 = 64;
 struct Mixer {
     voices: HashMap<u8, Queue>,
     gains: HashMap<u8, f32>,
+}
+
+// Voz aumentada não estoura: perto do máximo, sobe cada vez menos.
+fn soft(x: f32) -> f32 {
+    const KNEE: f32 = 0.7;
+    if x.abs() <= KNEE {
+        x
+    } else {
+        x.signum() * (KNEE + (1.0 - KNEE) * ((x.abs() - KNEE) / (1.0 - KNEE)).tanh())
+    }
 }
 
 impl Mixer {
@@ -699,6 +746,16 @@ mod tests {
         assert!(q.buf.len() < SPARE * 2);
     }
 
+    // Precisa de uma saída de som. Só abre; não lê nada do que está tocando.
+    #[test]
+    #[ignore]
+    fn abre_a_referencia_do_eco() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            assert!(Tap::speakers().is_ok() && Tap::devices()[1].is_some());
+        }
+    }
+
     #[test]
     fn speech_survives_the_trip() {
         let (mut enc, mut pack, mut q) = (
@@ -740,6 +797,24 @@ mod tests {
         let left: Vec<f32> = out.chunks(2).skip(1500).map(|c| c[0]).collect();
         let (one, two) = (tone(&left[..2880], 1000.0), tone(&left[..2880], 3000.0));
         assert!(one > 0.35 && two < 0.01, "{one} {two}");
+    }
+
+    #[test]
+    fn a_weak_voice_gets_louder_without_bursting() {
+        for (force, least) in [(0.05, 0.19), (0.8, 0.8)] {
+            let (mut m, mut q) = (Mixer::default(), Queue::new());
+            q.buf = (0..4800)
+                .map(|i| {
+                    [(i as f32 * 1000.0 / RATE as f32 * std::f32::consts::TAU).sin() * force; 2]
+                })
+                .collect();
+            m.voices.insert(1 | SPEECH, q);
+            m.gains.insert(1 | SPEECH, 4.0);
+            let mut out = vec![0.0; 9000];
+            m.pull(&mut out, false);
+            let peak = out[4000..].iter().fold(0.0f32, |p, x| p.max(x.abs()));
+            assert!(peak > least && peak <= 1.0, "{force}: {peak}");
+        }
     }
 
     fn start(exe: &std::path::Path, args: &[&str]) -> std::process::Child {

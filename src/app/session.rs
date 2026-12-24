@@ -36,6 +36,7 @@ pub(super) struct Session {
     mic: Option<Arc<Mic>>,
     photo: Vec<u8>,
     key: u32,
+    raw: bool,
     pub(super) chat: Chat,
     pub(super) live: Option<(Source, bool)>,
     pub(super) back: Option<(Instant, Option<(Source, bool)>)>,
@@ -52,7 +53,7 @@ pub(super) struct Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
-        self.talk(false, 0);
+        self.talk(false);
         self.share(None);
         self.net.close()
     }
@@ -90,6 +91,7 @@ impl Session {
             mic: None,
             photo: vec![],
             key: 0,
+            raw: false,
             screen,
             said,
             videos: HashMap::new(),
@@ -138,6 +140,7 @@ impl Session {
             m.close();
             self.mic = Some(Mic::open(
                 self.key,
+                self.raw,
                 m.muted.load(Relaxed),
                 self.net.speech(),
             ))
@@ -154,10 +157,11 @@ impl Session {
         self.net.card(self.voice(), &self.photo)
     }
 
-    pub(super) fn introduce(&mut self, photo: &[u8], key: u32) {
-        (self.photo, self.key) = (photo.into(), key);
+    pub(super) fn introduce(&mut self, photo: &[u8], key: u32, raw: bool) {
+        (self.photo, self.key, self.raw) = (photo.into(), key, raw);
         if let Some(m) = &self.mic {
-            m.key.store(key, Relaxed)
+            m.key.store(key, Relaxed);
+            m.raw.store(raw, Relaxed)
         }
         self.show()
     }
@@ -181,13 +185,12 @@ impl Session {
     }
 
     // Entrar na conversa é escolha da pessoa: fora dela, nada é captado nem ouvido.
-    pub(super) fn talk(&mut self, on: bool, key: u32) {
+    pub(super) fn talk(&mut self, on: bool) {
         if let Some(m) = self.mic.take() {
             m.close()
         }
-        self.key = key;
         if on {
-            self.mic = Some(Mic::open(key, false, self.net.speech()))
+            self.mic = Some(Mic::open(self.key, self.raw, false, self.net.speech()))
         } else {
             self.player.hang_up()
         }

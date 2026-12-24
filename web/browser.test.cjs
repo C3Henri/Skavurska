@@ -68,6 +68,17 @@ async function link() {
   await p.locator('.who input').waitFor();  // volume da voz da Luna
   await p.evaluate(() => { const get = document.querySelector('.who .face').style.backgroundImage; if (!get) throw new Error('sem foto'); });
   assert(!await p.evaluate(() => mic.live), 'sem apertar, não fala');
+  await p.locator('.who input').fill('200');
+  assert.equal(await p.evaluate(() => levels.get('voz de Luna').at), 2, 'voz até 200%');
+  await p.locator('.who input').fill('103');
+  assert.equal(await p.locator('.who input').inputValue(), '100', 'volta fácil ao normal');
+  await p.click('#mic');
+  for (const on of [false, true]) {
+    await p.evaluate(() => document.querySelector('#clean').click());
+    await p.waitForFunction(on => mic?.stream.getAudioTracks()[0].getSettings().echoCancellation === on, on);
+    assert(await p.evaluate(() => mic.muted && !mic.stream.getAudioTracks()[0].enabled), 'continua mudo');
+  }
+  await p.click('#mic');
   await p.keyboard.down('v');
   await p.waitForFunction(() => mic.live);
   await p.click('#talk');
