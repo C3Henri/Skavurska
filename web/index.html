@@ -17,7 +17,6 @@
   <symbol id="leaving" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4h5v16h-5M10 8l-4 4 4 4M6 12h9"/></g></symbol>
   <symbol id="smile" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M9 9.500v.5M15 9.500v.5M8 14q4 4 8 0"/></g></symbol>
   <symbol id="pic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M4 18l5-6 4 4 3-3 4 5"/></g></symbol>
-  <symbol id="phone" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h4l2 5-3 2a11 11 0 0 0 5 5l2-3 5 2v4a1 1 0 0 1-1 1A16 16 0 0 1 4 5a1 1 0 0 1 1-1z"/></g></symbol>
   <symbol id="micro" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g></symbol>
   <symbol id="nomic" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3M4 3l16 17"/></g></symbol>
   <symbol id="graph" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 13h4l3-8 4 14 3-6h4"/></g></symbol>
@@ -39,7 +38,6 @@
   <div id="stats" hidden></div>
   <div id="top">
     <button id="nerdy" aria-pressed="false" title="Estatísticas para nerds" hidden><svg aria-hidden="true"><use href="#graph"/></svg>NERD</button>
-    <button id="voice" aria-pressed="false" hidden><svg aria-hidden="true"><use href="#phone"/></svg>VOZ</button>
     <button id="mic" aria-pressed="true" hidden><svg aria-hidden="true"><use href="#micro"/></svg><span>MICROFONE</span></button>
     <button id="mute" hidden><svg aria-hidden="true"><use href="#sound"/></svg><span>SOM</span></button>
     <button id="talk" aria-pressed="false"><svg aria-hidden="true"><use href="#chatty"/></svg>CHAT</button>
@@ -51,7 +49,7 @@
   <div id="toasts" role="status"></div>
   <aside id="chat" aria-label="Chat" hidden>
     <div id="lines"></div>
-    <div id="emojis" hidden></div>
+    <div id="emojis" role="group" aria-label="Emoticons do MSN" hidden></div>
     <div id="gifs" hidden>
       <input id="seek" placeholder="Buscar GIF" aria-label="Buscar GIF" maxlength="500" autocomplete="off">
       <div id="found"></div>
@@ -76,23 +74,34 @@
     <div id="face"></div>
     <div>
       <button type="button" id="pick">Escolher foto</button>
-      <button type="button" id="unpick">Tirar foto</button>
+      <button type="button" id="adjust" hidden>Ajustar</button>
+      <button type="button" id="unpick">Remover</button>
       <input id="file" type="file" accept="image/*" hidden>
     </div>
   </div>
-  <div class="row">
-    <button type="button" id="open">Voz normal</button>
+  <div class="row modes" role="group" aria-label="Voz">
+    <button type="button" id="open">Automática</button>
     <button type="button" id="hold">Apertar para falar</button>
     <button type="button" id="bind"></button>
     <button type="button" id="clean">Cancelar eco e ruído</button>
   </div>
-  <p>Fica salvo só neste navegador, enquanto este convite valer. Quem está na sala vê a foto.</p>
+  <p>Perfil salvo só neste navegador enquanto o convite valer.</p>
   <div class="row">
+    <button type="button" id="voice" hidden></button>
     <button type="button" id="forget">Esquecer de mim</button>
     <button type="button" id="done" class="primary">PRONTO</button>
   </div>
 </dialog>
+<dialog id="cropper" aria-label="Ajustar foto">
+  <h2>Ajustar foto</h2>
+  <canvas id="cut" width="480" height="480"></canvas>
+  <div class="row">
+    <button type="button" id="undo">Cancelar</button>
+    <button type="button" id="use" class="primary">USAR FOTO</button>
+  </div>
+</dialog>
 <div id="error" role="status" hidden></div>
+<script src="/msn.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

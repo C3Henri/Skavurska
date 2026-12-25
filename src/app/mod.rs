@@ -1,5 +1,6 @@
 mod chat;
 mod clipboard;
+mod crop;
 mod field;
 mod nerd;
 mod overlay;
@@ -20,6 +21,7 @@ use crate::media::programs::{self, Silent};
 use crate::media::sound::{Player, SPEECH};
 use crate::media::source::{self, Source};
 use crate::net::{self, Status, NOBODY};
+use crate::update::{self, Found, Update};
 use chat::Pop;
 use clipboard::{copy, paste};
 use field::Field;
@@ -31,7 +33,7 @@ use std::time::{Duration, Instant};
 use ui::{Face::*, *};
 pub use window::run;
 use window::FAST;
-use windows::core::{w, Result};
+use windows::core::{w, Result, HSTRING};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1 as Bitmap;
 use windows::Win32::Graphics::Dwm::*;
@@ -41,6 +43,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Power::*;
 use windows::Win32::UI::HiDpi::*;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
+use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const WM_WAKE: u32 = WM_APP + 1;
@@ -82,6 +85,9 @@ enum Act {
     Forget,
     Photo,
     NoPhoto,
+    Adjust,
+    Cropped(bool),
+    Cut,
     Talk(bool),
     Key,
     Raw,
@@ -93,6 +99,7 @@ enum Act {
     Send,
     Overlay,
     Nerd,
+    Restart,
     Nothing,
 }
 use Act::*;
@@ -133,6 +140,7 @@ struct App {
     start: Instant,
     over: overlay::Overlay,
     nerd: nerd::Nerd,
+    update: Arc<Update>,
 }
 
 impl App {
@@ -173,6 +181,7 @@ impl App {
             art,
             start: Instant::now(),
             nerd: Default::default(),
+            update: Default::default(),
             over: overlay::Overlay::new(hwnd).expect("janela do overlay"),
         };
         if let Some(p) = profile::Profile::stored() {
@@ -202,6 +211,23 @@ impl App {
         self.noticed = Instant::now()
     }
 
+    unsafe fn restart(&mut self) {
+        let found = self.update.found.lock().unwrap().clone();
+        let opened = match found {
+            Some(Found::Ready(_)) => std::env::current_exe()
+                .and_then(|exe| std::process::Command::new(exe).spawn())
+                .is_ok(),
+            _ => {
+                let page = HSTRING::from(update::PAGE);
+                ShellExecuteW(None, w!("open"), &page, None, None, SW_SHOWNORMAL);
+                return;
+            }
+        };
+        if opened {
+            let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+    }
+
     unsafe fn frame_shown(&mut self) {
         if let Some(s) = &mut self.session {
             s.refresh(&self.stage)
@@ -209,6 +235,7 @@ impl App {
     }
 
     unsafe fn poll(&mut self) {
+        self.update.busy.store(self.session.is_some(), Relaxed);
         let mut dirty = false;
         if !self.notice.is_empty() && self.noticed.elapsed().as_secs() >= 4 {
             self.notice.clear();
@@ -429,12 +456,15 @@ impl App {
                     self.people |= on
                 }
             }
-            Mic => {
-                if let Some(s) = &self.session {
-                    s.mute()
-                }
-            }
-            Pip(_) | Volume(_) | Nothing => {}
+            Mic => match &self.session {
+                Some(_) if self.profile.is_none() => self.act(Profile),
+                Some(s) if s.voice() == net::OUT => self.act(Voice),
+                Some(s) => s.mute(),
+                None => {}
+            },
+            Adjust | Cropped(_) => self.crop_act(a),
+            Pip(_) | Volume(_) | Cut | Nothing => {}
+            Restart => self.restart(),
             Overlay => self.overlay_toggle(),
             Nerd => self.nerd.open = !self.nerd.open,
             Chat | Pop(_) | Emoji(_) | Gif(_) | Send => self.chat_act(a),
@@ -464,7 +494,9 @@ impl App {
     }
 
     unsafe fn escape(&mut self) {
-        if self.card.open {
+        if self.card.draft.is_some() {
+            self.act(Cropped(false))
+        } else if self.card.open {
             self.act(Profile)
         } else if let Some(p) = &mut self.picker {
             if p.programs.take().is_none() {
@@ -485,6 +517,7 @@ impl App {
         }
         match k {
             VK_ESCAPE => return self.escape(),
+            VK_RETURN if self.card.draft.is_some() => return self.act(Cropped(true)),
             VK_F11 if self.session.is_some() => {
                 return self.fullscreen(self.windowed.is_none());
             }

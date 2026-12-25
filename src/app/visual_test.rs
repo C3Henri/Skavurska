@@ -84,7 +84,7 @@ unsafe fn fill(a: &mut App, name: &str, link: Option<&str>) {
 fn portrait() -> Vec<u8> {
     let file = std::env::temp_dir().join(format!("skavurska-{}.png", std::process::id()));
     std::fs::write(&file, include_bytes!("../../web/mascote.png")).unwrap();
-    let jpeg = profile::shrink(&file).unwrap();
+    let jpeg = crop::Crop::open(&file).unwrap().jpeg();
     std::fs::remove_file(&file).unwrap();
     println!("foto: {} bytes", jpeg.len());
     jpeg
@@ -114,10 +114,39 @@ fn game(secs: u32) -> Option<(std::process::Child, Source)> {
 }
 
 #[test]
+fn msn_wrap() {
+    unsafe {
+        let mut a = window();
+        a.stage.resize(1280, 760).unwrap();
+        let c = &a.stage.canvas;
+        let message = crate::msn::Message::parse(&":)".repeat(30));
+        let layout = c.message(&message, 310.);
+        assert!(layout.height >= 72.);
+        let mut count = 0;
+        c.begin(1.);
+        layout.draw(c, 0., 0., view::IVORY, |_, r| {
+            assert!(r.x >= 0. && r.x + r.w <= 310.);
+            count += 1;
+        });
+        c.end().unwrap();
+        assert_eq!(count, 30);
+        let hwnd = a.hwnd;
+        drop(layout);
+        drop(a);
+        DestroyWindow(hwnd).unwrap();
+        MFShutdown().unwrap();
+        CoUninitialize();
+    }
+}
+
+#[test]
 fn whole_window() {
     unsafe {
         let mut a = window();
         a.photo("home");
+        *a.update.found.lock().unwrap() = Some(Found::Ready("9.9.9".into()));
+        a.photo("home-update");
+        *a.update.found.lock().unwrap() = None;
         assert!(a.art.is_some());
         // Garante silêncio: aqui passa voz de mentira.
         a.player.mute.store(true, Relaxed);
@@ -129,6 +158,40 @@ fn whole_window() {
         assert!(a.card.binding);
         a.photo("profile-binding");
         a.key(VK_V);
+        // Ajuste da foto: rodinha aproxima, arrastar move, Esc desiste.
+        let file = std::env::temp_dir().join(format!("skavurska-a-{}.png", std::process::id()));
+        std::fs::write(&file, include_bytes!("../../web/mascote.png")).unwrap();
+        a.adjust_photo(crop::Crop::open(&file).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        a.photo("crop");
+        let old = a.profile.as_ref().unwrap().photo.clone();
+        let spot = |a: &App, w: Act| a.hits.borrow().iter().find(|h| h.1 == w).unwrap().0;
+        let r = spot(&a, Cut);
+        for _ in 0..8 {
+            assert!(a.crop_wheel(1));
+        }
+        a.mouse = (r.x + r.w / 2., r.y + r.h / 2.);
+        assert!(a.crop_grab());
+        a.mouse.1 += 90.;
+        assert!(a.crop_move());
+        a.card.hold = None;
+        assert!(!a.crop_move());
+        a.photo("crop-closer");
+        a.escape();
+        assert!(a.card.open && a.card.draft.is_none());
+        assert!(a.profile.as_ref().unwrap().photo == old);
+        a.act(Adjust);
+        assert!(a.card.draft.is_none(), "sem foto escolhida, nada a ajustar");
+        std::fs::write(&file, include_bytes!("../../web/mascote.png")).unwrap();
+        a.adjust_photo(crop::Crop::open(&file).unwrap());
+        std::fs::remove_file(&file).unwrap();
+        a.crop_wheel(4);
+        a.key(VK_RETURN);
+        assert!(a.card.draft.is_none() && a.profile.as_ref().unwrap().photo != old);
+        a.photo("profile-adjust");
+        a.act(Adjust);
+        assert!(a.card.draft.is_some(), "reabre a foto escolhida");
+        a.escape();
         a.profile.as_mut().unwrap().photo = portrait();
         a.profile_changed();
         assert!(a.profile.as_ref().unwrap().key == VK_V.0 as u32 && !a.card.binding);
@@ -220,7 +283,14 @@ fn whole_window() {
         a.act(People);
         a.photo("room");
         // Os dois entram na conversa por voz; a foto da Luna chega ao Nico.
-        b.act(Voice);
+        // Anônimo: o mesmo botão leva ao perfil, sem abrir o microfone.
+        b.photo("voice-anonymous");
+        b.act(Mic);
+        assert!(b.card.open && b.profile.is_some() && b.room_now().voice() == net::OUT);
+        b.photo("profile-room");
+        b.escape();
+        b.act(Mic);
+        assert_eq!(b.room_now().voice(), net::TALKING);
         assert!(a.room_now().voice() == net::OUT);
         a.act(Voice);
         b.until("foto e voz", |b| {

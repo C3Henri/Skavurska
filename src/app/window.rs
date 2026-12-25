@@ -40,7 +40,11 @@ pub fn run() -> Result<()> {
             let _ = DwmSetWindowAttribute(hwnd, a, &c as *const _ as _, 4);
         }
         let stage = Stage::new(hwnd)?;
-        let app = Box::new(App::new(hwnd, stage));
+        let mut app = Box::new(App::new(hwnd, stage));
+        let to = hwnd.0 as isize;
+        app.update = update::watch(move || {
+            let _ = PostMessageW(Some(source::handle(to)), WM_FRAME, WPARAM(0), LPARAM(0));
+        });
         let app = Box::into_raw(app);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, app as isize);
         SetTimer(Some(hwnd), 1, 80, None);
@@ -176,7 +180,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 app.pip = Some(pos())
             }
             app.slide();
-            if app.drag || app.sliding.is_some() || old != app.hit() || idle {
+            let moved = app.crop_move();
+            if app.drag || moved || app.sliding.is_some() || old != app.hit() || idle {
                 app.draw()
             }
         }
@@ -187,14 +192,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 app.drag = true;
                 let _ = SetCapture(hwnd);
             }
-            if app.grab() {
+            if app.grab() || app.crop_grab() {
                 let _ = SetCapture(hwnd);
             }
             app.draw()
         }
         WM_LBUTTONUP => {
             app.mouse = pos();
-            if app.drag || app.sliding.take().is_some() {
+            let held = app.card.hold.take().is_some();
+            if app.drag || held || app.sliding.take().is_some() {
                 app.drag = false;
                 let _ = ReleaseCapture();
             }
@@ -205,9 +211,17 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             app.draw()
         }
+        WM_RBUTTONUP => {
+            app.mouse = pos();
+            if app.hit() == Some(Act::Mic) {
+                app.act(Act::Profile)
+            }
+            app.draw()
+        }
         WM_MOUSEWHEEL => {
             let d = if (wp.0 >> 16) as i16 > 0 { 1 } else { -1 };
-            if app.picker.is_some() {
+            if app.crop_wheel(d) {
+            } else if app.picker.is_some() {
                 app.turn(-d)
             } else {
                 app.chat_wheel(d)

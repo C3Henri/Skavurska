@@ -7,10 +7,7 @@ pub(super) const IVORY: u32 = 0xfff5da;
 pub(super) const DIM: u32 = 0xc4b5dc;
 pub(super) const PINK: u32 = 0xff418c;
 pub(super) const GOLD: u32 = 0xffdc65;
-pub(super) const EMOJIS: [&str; 30] = [
-    "😂", "🤣", "😭", "💀", "🔥", "❤️", "👌", "👏", "👍", "🤝", "👀", "😎", "😅", "💜", "😈", "🤡",
-    "🤔", "🤯", "😱", "😏", "🤫", "🫡", "😤", "😮", "😴", "💥", "🎮", "🚀", "🏆", "🍻",
-];
+
 unsafe fn bitmap(c: &Canvas, mut img: image::RgbaImage) -> Option<Bitmap> {
     for p in img.pixels_mut() {
         p.0.swap(0, 2);
@@ -257,6 +254,15 @@ impl App {
                 rc(cx - rad * 1.01, cy - rad * 1.18, rad * 1.88, rad * 2.35),
             )
         }
+        let mark = format!("Versão {}", update::VERSION);
+        c.text(&mark, Body, 12., w * 0.055, h - 30., DIM);
+        if let Some(found) = &*self.update.found.lock().unwrap() {
+            let (t, bw) = match found {
+                Found::Ready(v) => (format!("Reiniciar na versão {v}"), 226.),
+                Found::Manual(v) => (format!("Baixar a versão {v}"), 206.),
+            };
+            self.button(rc(w * 0.945 - bw, 19., bw, 38.), &t, Restart, true)
+        }
         let dy = if self.join { 76. } else { 88. };
         let y = ((h - (if self.join { 452. } else { 396. })) / 2. + 44.)
             .min(h - if self.join { 430. } else { 396. });
@@ -323,9 +329,8 @@ impl App {
         let mut b = rc(18., 76., w - 36., h - 94.);
         if !full {
             self.logo(24.);
-            // Quem se identificou ganha os botões de voz, à esquerda de Pessoas.
-            let known = self.profile.is_some();
-            let shift = if known { 88. } else { 0. };
+            // Lugar do microfone, à esquerda de Pessoas.
+            let shift = 44.;
             let busy = match (s.view.me == 0 && !self.people, s.live.is_some()) {
                 (true, true) => 666.,
                 (true, false) => 572.,
@@ -335,13 +340,7 @@ impl App {
             if w - busy - shift > 230. {
                 c.text("SKAVURSKA", Heavy, 20., 79., 25., IVORY)
             }
-            if known {
-                let on = s.voice() != net::OUT;
-                self.button(rc(w - 495., 20., 40., 36.), "\u{e717}", Voice, on);
-                if on {
-                    self.mic_button(rc(w - 451., 20., 40., 36.), s)
-                }
-            }
+            self.mic_button(rc(w - 451., 20., 40., 36.), s);
             self.button(rc(w - 407., 20., 40., 36.), "\u{e716}", People, self.people);
             c.text(
                 &s.view.peers.len().to_string(),
@@ -403,7 +402,7 @@ impl App {
                     // Na conversa, cada um tem a sua barra de volume.
                     let bar = p.voice != net::OUT && !own && s.voice() != net::OUT;
                     c.clip(rc(78., y, 96., 50.));
-                    let up = if bar { 7. } else { 16. };
+                    let up = if bar { 7. } else { 17. };
                     c.text(&p.name, Body, 14., 78., y + up, IVORY);
                     c.unclip();
                     if bar {
@@ -415,13 +414,14 @@ impl App {
                         } else {
                             GOLD
                         };
-                        c.center("\u{e720}", Icon, 13., rc(176., y + 6., 20., 20.), tone);
+                        let cy = y + up + 9.;
+                        c.center("\u{e720}", Icon, 13., rc(176., cy - 10., 20., 20.), tone);
                         if p.voice == net::MUTED {
-                            c.line(&[(180., y + 10.), (192., y + 22.)], PINK, 2.)
+                            c.line(&[(180., cy - 6.), (192., cy + 6.)], PINK, 2.)
                         }
                     }
                     if p.sharing {
-                        c.oval(204., y + 25., 5., 5., PINK)
+                        c.oval(204., y + up + 9., 5., 5., PINK)
                     }
                 }
                 if s.view.me != 0 {

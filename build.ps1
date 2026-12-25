@@ -29,6 +29,7 @@ try {
     $exe = (Resolve-Path 'target\release\skavurska.exe').Path
 
     $raw = [Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($exe))
+    $raw = $raw.Replace('/C3Henri/Skavurska/releases/', '')
     foreach ($private in $env:USERNAME, $env:COMPUTERNAME) {
         foreach ($text in $private, ($private.ToCharArray() -join "`0")) {
             if ($raw.IndexOf($text, [StringComparison]::OrdinalIgnoreCase) -ge 0) {

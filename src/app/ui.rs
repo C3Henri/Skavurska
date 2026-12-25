@@ -63,7 +63,78 @@ pub struct Canvas {
     round: ID2D1StrokeStyle,
 }
 
+pub struct MessageLayout<'a> {
+    layout: Option<IDWriteTextLayout>,
+    message: &'a crate::msn::Message,
+    pub height: f32,
+}
+
+impl MessageLayout<'_> {
+    pub unsafe fn draw(
+        &self,
+        c: &Canvas,
+        x: f32,
+        y: f32,
+        color: u32,
+        mut icon: impl FnMut(usize, Rect),
+    ) {
+        let Some(l) = &self.layout else { return };
+        c.ctx.DrawTextLayout(
+            v(x, y),
+            l,
+            c.ink(color),
+            D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT,
+        );
+        for &(pos, i) in &self.message.icons {
+            let (mut left, mut top) = (0., 0.);
+            let mut hit = DWRITE_HIT_TEST_METRICS::default();
+            if l.HitTestTextPosition(pos, false, &mut left, &mut top, &mut hit)
+                .is_ok()
+            {
+                icon(
+                    i,
+                    rc(
+                        (x + hit.left + (hit.width - 20.) / 2.).round(),
+                        (y + hit.top + (hit.height - 20.) / 2.).round(),
+                        20.,
+                        20.,
+                    ),
+                );
+            }
+        }
+    }
+}
+
 impl Canvas {
+    pub unsafe fn message<'a>(
+        &self,
+        message: &'a crate::msn::Message,
+        w: f32,
+    ) -> MessageLayout<'a> {
+        let layout = self.layout(&message.text, Face::Body, 15., w);
+        let mut m = DWRITE_TEXT_METRICS::default();
+        if let Some(l) = &layout {
+            if !message.icons.is_empty() {
+                let _ = l.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, 24., 17.);
+                if let Ok(spaced) = l.cast::<IDWriteTextLayout1>() {
+                    for &(pos, _) in &message.icons {
+                        let range = DWRITE_TEXT_RANGE {
+                            startPosition: pos,
+                            length: 1,
+                        };
+                        let _ = spaced.SetCharacterSpacing(0., 0., 22., range);
+                    }
+                }
+            }
+            let _ = l.GetMetrics(&mut m);
+        }
+        MessageLayout {
+            layout,
+            message,
+            height: m.height,
+        }
+    }
+
     pub unsafe fn new(dxgi: &IDXGIDevice) -> Result<Self> {
         let factory: ID2D1Factory1 = D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
         let ctx = factory
@@ -263,14 +334,6 @@ impl Canvas {
         }
     }
 
-    pub unsafe fn measure(&self, s: &str, size: f32, w: f32) -> (f32, f32) {
-        let mut m = DWRITE_TEXT_METRICS::default();
-        if let Some(l) = self.layout(s, Face::Body, size, w) {
-            let _ = l.GetMetrics(&mut m);
-        }
-        (m.width.ceil(), m.height)
-    }
-
     pub unsafe fn para(&self, s: &str, size: f32, r: Rect, c: u32) {
         if let Some(l) = self.layout(s, Face::Body, size, r.w + 1.0) {
             self.ctx.DrawTextLayout(
@@ -339,9 +402,14 @@ impl Canvas {
     }
 
     pub unsafe fn disc(&self, b: &ID2D1Bitmap1, x: f32, y: f32, r: f32) {
+        self.round(b, rc(x - r, y - r, r * 2.0, r * 2.0), x, y, r)
+    }
+
+    // A imagem ocupa `at`; aparece só o que cai no círculo.
+    pub unsafe fn round(&self, b: &ID2D1Bitmap1, at: Rect, x: f32, y: f32, r: f32) {
         let size = b.GetSize();
-        let scale = Matrix3x2::scale(r * 2.0 / size.width, r * 2.0 / size.height)
-            * Matrix3x2::translation(x - r, y - r);
+        let scale = Matrix3x2::scale(at.w / size.width, at.h / size.height)
+            * Matrix3x2::translation(at.x, at.y);
         let look = D2D1_BRUSH_PROPERTIES {
             opacity: 1.0,
             transform: scale,

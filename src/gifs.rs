@@ -1,8 +1,6 @@
+use crate::http::{self, split};
 use image::{codecs, AnimationDecoder, ImageDecoder, RgbaImage};
-use std::ffi::c_void;
 use std::io::Cursor;
-use windows::core::{w, HSTRING, PCWSTR};
-use windows::Win32::Networking::WinHttp::*;
 
 // Só estes endereços: uma mensagem não pode mandar ninguém abrir outra coisa.
 // A página do navegador usa a mesma lista (src/net/page.rs).
@@ -20,12 +18,6 @@ pub const HOSTS: [&str; 9] = [
 const HEAVY: usize = 10 << 20;
 const SIDE: u32 = 260;
 
-fn split(url: &str) -> Option<(&str, &str)> {
-    let rest = url.strip_prefix("https://")?;
-    let i = rest.find('/')?;
-    Some((&rest[..i], &rest[i..]))
-}
-
 pub fn allowed(url: &str) -> bool {
     url.len() <= 500
         && url
@@ -40,78 +32,14 @@ pub fn is_link(s: &str) -> bool {
             && split(s).is_some_and(|(h, _)| matches!(h, "tenor.com" | "klipy.com")))
 }
 
-struct Handle(*mut c_void);
-impl Drop for Handle {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = WinHttpCloseHandle(self.0);
-        }
-    }
-}
-
 fn get(url: &str, max: usize) -> Option<Vec<u8>> {
-    let (host, path) = split(url)?;
-    let some = |h: *mut c_void| (!h.is_null()).then_some(Handle(h));
-    unsafe {
-        let s = some(WinHttpOpen(
-            w!("Mozilla/5.0"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            PCWSTR::null(),
-            PCWSTR::null(),
-            0,
-        ))?;
-        WinHttpSetTimeouts(s.0, 5000, 5000, 5000, 8000).ok()?;
-        let c = some(WinHttpConnect(s.0, &HSTRING::from(host), 443, 0))?;
-        let r = some(WinHttpOpenRequest(
-            c.0,
-            w!("GET"),
-            &HSTRING::from(path),
-            PCWSTR::null(),
-            PCWSTR::null(),
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        let set = |k: u32, v: u32| WinHttpSetOption(Some(r.0), k, Some(&v.to_ne_bytes())).is_ok();
-        // Um desvio poderia sair da lista de endereços permitidos.
-        if !set(
-            WINHTTP_OPTION_REDIRECT_POLICY,
-            WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
-        ) {
-            return None;
-        }
-        set(WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_COOKIES);
-        set(
-            WINHTTP_OPTION_DECOMPRESSION,
-            WINHTTP_DECOMPRESSION_FLAG_GZIP,
-        );
-        WinHttpSendRequest(r.0, None, None, 0, 0, 0).ok()?;
-        WinHttpReceiveResponse(r.0, std::ptr::null_mut()).ok()?;
-        let (mut code, mut n) = (0u32, 4u32);
-        WinHttpQueryHeaders(
-            r.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some(&mut code as *mut _ as _),
-            &mut n,
-            std::ptr::null_mut(),
-        )
-        .ok()?;
-        if code != 200 {
-            return None;
-        }
-        let (mut out, mut buf) = (vec![], vec![0u8; 64 << 10]);
-        loop {
-            let mut n = 0;
-            WinHttpReadData(r.0, buf.as_mut_ptr() as _, buf.len() as u32, &mut n).ok()?;
-            if n == 0 {
-                return Some(out);
-            }
-            out.extend_from_slice(&buf[..n as usize]);
-            if out.len() > max {
-                return None;
-            }
-        }
-    }
+    let mut out = vec![];
+    // Sem desvios: um deles poderia sair da lista de endereços permitidos.
+    http::fetch(url, false, |part| {
+        out.extend_from_slice(part);
+        out.len() <= max
+    })?;
+    Some(out)
 }
 
 fn search(q: &str) -> Option<Vec<(String, String)>> {
@@ -209,6 +137,20 @@ fn decode(raw: &[u8]) -> Option<Gif> {
         image::ImageFormat::Png => still(raw)?,
         _ => return None,
     };
+    collect_frames(frames)
+}
+
+// Apenas os PNGs locais do MSN usam a animação APNG.
+pub fn emoticon(raw: &'static [u8]) -> Option<Gif> {
+    let d = codecs::png::PngDecoder::new(Cursor::new(raw)).ok()?;
+    if d.is_apng().ok()? {
+        collect_frames(d.apng().ok()?.into_frames())
+    } else {
+        collect_frames(still(raw)?)
+    }
+}
+
+fn collect_frames(frames: image::Frames<'_>) -> Option<Gif> {
     let mut g = Gif {
         size: (0, 0),
         frames: vec![],

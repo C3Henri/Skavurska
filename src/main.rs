@@ -1,8 +1,11 @@
 #![windows_subsystem = "windows"]
 mod app;
 mod gifs;
+mod http;
 mod media;
+mod msn;
 mod net;
+mod update;
 
 use windows::core::{w, HSTRING};
 use windows::Win32::{Media::MediaFoundation::*, System::Com::*, UI::WindowsAndMessaging::*};

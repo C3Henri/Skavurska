@@ -332,8 +332,7 @@ function grid() {
   $('mute').hidden = !feeds.size;
   $('stats').hidden = !feeds.size;
   $('nerdy').hidden = !joined;
-  $('voice').hidden = !joined || !mine || !canSpeak;
-  $('mic').hidden = !mic;
+  $('mic').hidden = !joined || !canSpeak;
 }
 addEventListener('resize', () => { if (joined) grid(); });
 
@@ -659,6 +658,7 @@ function profiled() {
   if (mine) {
     portrait($('face'), mine.photo, mine.name);
     $('unpick').hidden = !mine.photo;
+    $('adjust').hidden = !mine.photo || !kept;
     const hold = !!mine.key || binding;
     $('open').setAttribute('aria-pressed', !hold);
     $('hold').setAttribute('aria-pressed', hold);
@@ -672,6 +672,7 @@ function profiled() {
 function profile() {
   mine ??= { name: $('name').value.trim(), photo: '', key: '' };
   binding = false;
+  $('voice').hidden = !joined || !canSpeak;
   profiled();
   $('card').showModal();
 }
@@ -679,9 +680,9 @@ function profile() {
 document.querySelector('.mine').onclick = profile;
 $('done').onclick = () => $('card').close();
 $('card').onclose = () => { binding = false; };
-$('forget').onclick = () => { speak(false); mine = null; profiled(); $('card').close(); grid(); };
+$('forget').onclick = () => { speak(false); mine = kept = null; profiled(); $('card').close(); grid(); };
 $('pick').onclick = () => $('file').click();
-$('unpick').onclick = () => { mine.photo = ''; profiled(); };
+$('unpick').onclick = () => { mine.photo = ''; kept = null; profiled(); };
 $('open').onclick = () => { binding = false; mine.key = ''; profiled(); };
 $('hold').onclick = () => { binding = !mine.key; profiled(); };
 $('clean').onclick = async () => {
@@ -694,23 +695,87 @@ $('clean').onclick = async () => {
   await speak(true, muted);
 };
 $('bind').onclick = () => { binding = true; profiled(); };
+// Que parte da foto aparece: o meio, em pontos dela, e a aproximação. Em 1, ela
+// preenche o círculo.
+const NEAREST = 6;
+let kept = null, cut = null;
+const fingers = new Map();
+const spanOf = c => Math.min(c.img.width, c.img.height) / c.zoom;
+const farthest = c => Math.min(c.img.width, c.img.height) / Math.max(c.img.width, c.img.height);
+
+function drawCut(canvas, c) {
+  const p = canvas.getContext('2d'), k = canvas.width / spanOf(c);
+  p.fillStyle = '#241a37';
+  p.fillRect(0, 0, canvas.width, canvas.width);
+  p.imageSmoothingQuality = 'high';
+  p.drawImage(c.img, canvas.width / 2 - c.x * k, canvas.width / 2 - c.y * k, c.img.width * k, c.img.height * k);
+}
+
+function settle() {
+  cut.zoom = Math.max(farthest(cut), Math.min(NEAREST, cut.zoom));
+  const half = spanOf(cut) / 2;
+  const keep = (at, len) => (half * 2 >= len ? len / 2 : Math.max(half, Math.min(len - half, at)));
+  cut.x = keep(cut.x, cut.img.width);
+  cut.y = keep(cut.y, cut.img.height);
+  drawCut($('cut'), cut);
+}
+
+function adjust(c) {
+  cut = { ...c };
+  settle();
+  $('cropper').showModal();
+}
+
+// Um dedo ou o mouse arrasta. Com dois, a distância entre eles aproxima.
+const pinch = () => {
+  const [a, b] = [...fingers.values()];
+  return { x: b ? (a[0] + b[0]) / 2 : a[0], y: b ? (a[1] + b[1]) / 2 : a[1], gap: b ? Math.hypot(a[0] - b[0], a[1] - b[1]) : 0 };
+};
+$('cut').onpointerdown = e => {
+  if (fingers.size === 2) return;
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  $('cut').setPointerCapture(e.pointerId);
+};
+$('cut').onpointermove = e => {
+  if (!fingers.has(e.pointerId)) return;
+  const old = pinch();
+  fingers.set(e.pointerId, [e.clientX, e.clientY]);
+  const now = pinch(), k = spanOf(cut) / $('cut').clientWidth;
+  cut.x -= (now.x - old.x) * k;
+  cut.y -= (now.y - old.y) * k;
+  if (old.gap && now.gap) cut.zoom *= now.gap / old.gap;
+  settle();
+};
+$('cut').onpointerup = $('cut').onpointercancel = e => fingers.delete(e.pointerId);
+$('cropper').onwheel = e => {
+  const by = e.deltaY * (e.deltaMode ? 33 : 1);
+  cut.zoom *= 1.12 ** (Math.max(-300, Math.min(300, -by)) / 100);
+  settle();
+};
+$('face').onclick = () => (mine?.photo && kept ? adjust(kept) : $('file').click());
+$('undo').onclick = () => $('cropper').close();
+$('cropper').onclose = () => fingers.clear();
+$('adjust').onclick = () => adjust(kept);
+$('use').onclick = () => {
+  const c = Object.assign(document.createElement('canvas'), { width: 160, height: 160 });
+  drawCut(c, cut);
+  let url;
+  for (const q of [0.85, 0.7, 0.5, 0.3, 0.15, 0.05]) {
+    url = c.toDataURL('image/jpeg', q);
+    if (atob(url.split(',')[1]).length <= PHOTO) break;
+  }
+  kept = cut;
+  mine.photo = url;
+  $('cropper').close();
+  profiled();
+};
 $('file').onchange = async () => {
   const file = $('file').files[0];
   $('file').value = '';
   if (!file) return;
   try {
-    const img = await createImageBitmap(file), side = Math.min(img.width, img.height);
-    const c = Object.assign(document.createElement('canvas'), { width: 160, height: 160 }), p = c.getContext('2d');
-    p.fillStyle = '#241a37';
-    p.fillRect(0, 0, 160, 160);
-    p.drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side, 0, 0, 160, 160);
-    let url;
-    for (const q of [0.85, 0.7, 0.5, 0.3]) {
-      url = c.toDataURL('image/jpeg', q);
-      if (atob(url.split(',')[1]).length <= PHOTO) break;
-    }
-    mine.photo = url;
-    profiled();
+    const img = await createImageBitmap(file);
+    adjust({ img, zoom: 1, x: img.width / 2, y: img.height / 2 });
   } catch { say('Não consegui abrir essa foto'); }
 };
 if (mine) $('name').value = mine.name;
@@ -754,7 +819,6 @@ async function speak(on, muted = false) {
     mic = { stream, muted, live: false, until: 0 };
     listen(mic).catch(() => { speak(false); say('Sem acesso ao microfone'); });
   }
-  $('voice').setAttribute('aria-pressed', !!mic);
   micro();
 }
 
@@ -763,7 +827,8 @@ function micro() {
   mic?.stream.getTracks().forEach(t => { t.enabled = on; });
   $('mic').setAttribute('aria-pressed', on);
   $('mic').querySelector('use').setAttribute('href', on ? '#micro' : '#nomic');
-  $('mic').lastElementChild.textContent = on ? 'MICROFONE' : 'MUDO';
+  $('mic').lastElementChild.textContent = !mic || on ? 'MICROFONE' : 'MUDO';
+  $('voice').textContent = mic ? 'Sair da conversa' : 'Entrar na conversa';
   if (joined) { introduce(); draw(); }
 }
 
@@ -802,7 +867,13 @@ async function listen(o) {
 }
 
 $('voice').onclick = () => speak(!mic);
-$('mic').onclick = () => { mic.muted = !mic.muted; micro(); };
+$('mic').onclick = () => {
+  if (!mine) return profile();
+  if (!mic) return speak(true);
+  mic.muted = !mic.muted;
+  micro();
+};
+$('mic').oncontextmenu = e => { e.preventDefault(); profile(); };
 addEventListener('keydown', e => {
   if (binding) {
     e.preventDefault();
@@ -819,6 +890,7 @@ setInterval(() => {
     b.classList.toggle('speaking', id === me ? !!mic?.live : now() - (speeches.get(id)?.at ?? -1e9) < 250);
   }
 }, 100);
+micro();
 profiled();
 
 // compartilhar
@@ -982,7 +1054,7 @@ function heed(from, kind, body) {
     const line = document.createElement('div'), b = document.createElement('b');
     line.className = 'line' + (mine ? ' mine' : '');
     b.textContent = who;
-    line.append(b, kind === PICTURE ? image(text) : text);
+    line.append(b, kind === PICTURE ? image(text) : withFaces(text));
     return line;
   };
   const box = $('lines');
@@ -1063,10 +1135,44 @@ $('msg').onkeydown = e => {
   else tell(TEXT, [...s].slice(0, 180).join(''));
 };
 $('chat').onkeydown = e => { if (e.key === 'Escape') { e.stopPropagation(); $('emojis').hidden && $('gifs').hidden ? chatting(false) : tab(); } };
-$('emojis').replaceChildren(...'😂 🤣 😭 😍 🥰 😎 🤔 😱 😡 🤬 🥵 🥶 💀 👻 🤡 👀 🔥 💯 ✨ 🎉 👏 🙏 👍 👎 💪 🤝 ❤️ 💔 🎮 🏆 🚀 🤖 😴 🤮 🫡 🗿 💣 🎯 🍿 ⏰'.split(' ').map(x => {
-  const b = document.createElement('button');
-  b.textContent = x;
-  b.onclick = () => { $('msg').setRangeText(x, $('msg').selectionStart, $('msg').selectionEnd, 'end'); $('msg').focus(); };
+function emoticon([code, label, png]) {
+  const img = new Image(20, 20);
+  img.className = 'msn';
+  img.alt = code;
+  img.title = label + ' ' + code;
+  img.src = 'data:image/png;base64,' + png;
+  return img;
+}
+
+// Só os atalhos conhecidos viram imagens. Links e texto continuam literais.
+function withFaces(text) {
+  const out = document.createDocumentFragment();
+  let start = 0;
+  for (const part of text.matchAll(/\S+/gu)) {
+    const word = part[0];
+    if (word.includes('://') || word.startsWith('www.')) continue;
+    for (let i = 0; i < word.length;) {
+      const face = msnFaces.find(([code]) => word.startsWith(code, i));
+      if (!face) { i++; continue; }
+      out.append(text.slice(start, part.index + i), emoticon(face));
+      i += face[0].length;
+      start = part.index + i;
+    }
+  }
+  out.append(text.slice(start));
+  return out;
+}
+
+$('emojis').replaceChildren(...msnFaces.map(face => {
+  const [code] = face, b = document.createElement('button'), img = emoticon(face);
+  b.title = img.title;
+  b.setAttribute('aria-label', img.title);
+  b.append(img);
+  b.onclick = () => {
+    const input = $('msg'), { value, selectionStart: a, selectionEnd: z } = input;
+    if ([...value.slice(0, a) + code + value.slice(z)].length <= 180) input.setRangeText(code, a, z, 'end');
+    input.focus();
+  };
   return b;
 }));
 

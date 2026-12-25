@@ -32,6 +32,19 @@ static FILES: [(&str, &str, &[u8]); 7] = [
     ),
 ];
 
+// Uma resposta local para toda a coleção, sem baixar imagens durante a conversa.
+static MSN: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let faces: Vec<_> = crate::msn::FACES
+        .iter()
+        .map(|&(code, label, png)| (code, label, STANDARD.encode(png)))
+        .collect();
+    format!(
+        "const msnFaces = {};",
+        serde_json::to_string(&faces).unwrap()
+    )
+});
+
 fn policy() -> String {
     let gifs = crate::gifs::HOSTS.map(|h| format!("https://{h}")).join(" ");
     format!(
@@ -60,7 +73,11 @@ pub fn serve(mut s: &TcpStream) -> Option<bool> {
     }
     s.read_exact(&mut buf[..n]).ok()?;
     let path = head.strip_prefix("get ")?.split([' ', '?']).next()?;
-    let found = FILES.iter().find(|f| f.0 == path).map(|f| (f.1, f.2));
+    let found = if path == "/msn.js" {
+        Some((SCRIPT, MSN.as_bytes()))
+    } else {
+        FILES.iter().find(|f| f.0 == path).map(|f| (f.1, f.2))
+    };
     let (code, kind, body) = match found {
         Some((kind, body)) => ("200 OK", kind, body),
         None => ("404 Not Found", "text/plain", &b""[..]),

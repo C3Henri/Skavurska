@@ -1,8 +1,9 @@
 use super::session::Said;
 use super::video::Screen;
-use super::view::{ACTIVE, DIM, EMOJIS, GOLD, IVORY, PANEL, WELL};
+use super::view::{ACTIVE, DIM, GOLD, IVORY, PANEL, WELL};
 use super::*;
 use crate::gifs::{self, Gif as Clip};
+use crate::msn::{Message, FACES};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};
 use std::sync::{mpsc, Mutex};
@@ -20,7 +21,7 @@ pub(super) enum Pop {
 }
 
 pub(super) enum What {
-    Text(String),
+    Text(Message),
     Gif(String),
 }
 
@@ -45,6 +46,12 @@ struct Inbox {
     loads: Mutex<HashMap<String, Load>>,
 }
 
+struct Emoticon {
+    clip: Clip,
+    bitmap: Bitmap,
+    frame: usize,
+}
+
 struct Shown {
     bmp: Bitmap,
     frame: usize,
@@ -64,6 +71,7 @@ pub(super) struct Chat {
     jobs: mpsc::Sender<String>,
     shown: RefCell<HashMap<String, Shown>>,
     moving: Cell<bool>,
+    faces: RefCell<HashMap<usize, Emoticon>>,
 }
 
 impl Chat {
@@ -95,6 +103,7 @@ impl Chat {
             jobs,
             shown: Default::default(),
             moving: Default::default(),
+            faces: Default::default(),
         }
     }
 
@@ -115,7 +124,7 @@ impl Chat {
             .filter(|c| !c.is_control())
             .collect();
         let what = match kind {
-            net::TEXT => What::Text(text),
+            net::TEXT => What::Text(Message::parse(&text)),
             net::GIF if gifs::allowed(&text) => What::Gif(text),
             _ => return,
         };
@@ -213,7 +222,11 @@ impl App {
                 }
             }
             Emoji(i) => {
-                self.insert(EMOJIS[i]);
+                let code = FACES[i].0;
+                let field = &self.fields[MESSAGE];
+                if field.all || field.text.chars().count() + code.len() <= LIMITS[MESSAGE] {
+                    self.insert(code);
+                }
                 self.pop = Pop::None
             }
             Gif(i) => {
@@ -327,11 +340,12 @@ impl App {
                 return top;
             }
         };
-        let h = c.measure(text, 15., w).1;
+        let layout = c.message(text, w);
+        let h = layout.height;
         let top = bottom - h - 22.;
         let name = if l.mine { DIM } else { GOLD };
         c.text(&l.from, Heavy, 14., x, top, name);
-        c.para(text, 15., rc(x, top + 22., w, h), IVORY);
+        layout.draw(c, x, top + 22., IVORY, |i, r| self.emoticon(&s.chat, i, r));
         top
     }
 
@@ -340,7 +354,7 @@ impl App {
         let mut y = r.y + r.h - 62.;
         for l in s.chat.lines.iter().rev().take(s.chat.fresh()) {
             let h = match &l.what {
-                What::Text(t) => c.measure(t, 15., 280.).1 + 22.,
+                What::Text(t) => c.message(t, 280.).height + 22.,
                 What::Gif(_) => 122.,
             } + 20.;
             y -= h + 8.;
@@ -360,8 +374,13 @@ impl App {
             Chat,
             false,
         );
-        c.clip(rc(x + 14., r.y + 54., w - 28., y - r.y - 64.));
-        let mut top = y - 14.;
+        let end = if self.pop == Pop::Emoji {
+            self.emojis(&s.chat, x, y, w, r.h)
+        } else {
+            y
+        };
+        c.clip(rc(x + 14., r.y + 54., w - 28., (end - r.y - 64.).max(0.)));
+        let mut top = end - 14.;
         for l in s.chat.lines.iter().rev().skip(self.scroll) {
             if top < r.y + 45. {
                 break;
@@ -375,31 +394,80 @@ impl App {
         let gif = rc(x + 51., y + 5., 39., 36.);
         self.button(gif, "GIF", Pop(Pop::Gif), self.pop == Pop::Gif);
         self.button(rc(x + w - 53., y + 5., 36., 36.), "\u{e724}", Send, false);
-        match self.pop {
-            Pop::Emoji => self.emojis(x, y, w),
-            Pop::Gif => self.gallery(s, rc(x + 5., r.y + 54., w - 10., y - r.y - 60.)),
-            Pop::None => {}
+        if self.pop == Pop::Gif {
+            self.gallery(s, rc(x + 5., r.y + 54., w - 10., y - r.y - 60.))
         }
     }
 
-    unsafe fn emojis(&self, x: f32, y: f32, w: f32) {
+    unsafe fn emoticon(&self, chat: &Chat, i: usize, r: Rect) {
         let c = &self.stage.canvas;
-        let back = rc(x + 8., y - 214., w - 16., 206.);
+        let mut faces = chat.faces.borrow_mut();
+        let icon = match faces.entry(i) {
+            std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let Some(clip) = gifs::emoticon(FACES[i].2) else {
+                    return;
+                };
+                let Some(bitmap) = c.bitmap(clip.size, &clip.frames[0].0) else {
+                    return;
+                };
+                e.insert(Emoticon {
+                    clip,
+                    bitmap,
+                    frame: 0,
+                })
+            }
+        };
+        if icon.clip.frames.len() > 1 && GetForegroundWindow() == self.hwnd {
+            chat.moving.set(true);
+            let frame = icon.clip.at(self.start.elapsed().as_millis() as u32);
+            if frame != icon.frame {
+                let px = icon.clip.frames[frame].0.as_ptr();
+                if icon
+                    .bitmap
+                    .CopyFromMemory(None, px as _, icon.clip.size.0 * 4)
+                    .is_ok()
+                {
+                    icon.frame = frame;
+                }
+            }
+        }
+        c.picture(&icon.bitmap, r)
+    }
+
+    unsafe fn emojis(&self, chat: &Chat, x: f32, y: f32, w: f32, h: f32) -> f32 {
+        let c = &self.stage.canvas;
+        // A janela do overlay pode ter só 340 px de altura.
+        let cols = if h < 420. { 10 } else { 8 };
+        let rows = FACES.len().div_ceil(cols);
+        let bh = ((h - 134.) / rows as f32).min(34.);
+        let bw = (w - 28.) / cols as f32;
+        let height = rows as f32 * bh + 12.;
+        let back = rc(x + 8., y - height - 8., w - 16., height);
         self.zone(back, Nothing);
         c.fill(back, 16., WELL);
-        let bw = (w - 24.) / 6.;
-        for (i, &t) in EMOJIS.iter().enumerate() {
+        for i in 0..FACES.len() {
             let b = rc(
-                x + 12. + (i % 6) as f32 * bw,
-                y - 206. + (i / 6) as f32 * 38.,
+                x + 14. + (i % cols) as f32 * bw,
+                back.y + 6. + (i / cols) as f32 * bh,
                 bw,
-                38.,
+                bh,
             );
             if self.zone(b, Emoji(i)) {
                 c.fill(b, 9., ACTIVE)
             }
-            c.center(t, Body, 23., b, IVORY)
+            self.emoticon(
+                chat,
+                i,
+                rc(
+                    (b.x + (bw - 20.) / 2.).round(),
+                    (b.y + (bh - 20.) / 2.).round(),
+                    20.,
+                    20.,
+                ),
+            )
         }
+        back.y
     }
 
     unsafe fn gallery(&self, s: &Session, r: Rect) {

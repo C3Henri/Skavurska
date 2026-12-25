@@ -19,6 +19,7 @@ Requer Windows 10 ou 11 de 64 bits, Direct3D 11 e, para transmitir, uma placa co
 - Chat
 - Overlay
 - Estatísticas
+- Atualização automática pelas versões publicadas aqui
 - Salas com senha e cifra de ponta a ponta entre cada convidado e quem criou a sala
 
 ## Usar
@@ -68,6 +69,10 @@ rustup target add wasm32-unknown-unknown
 ```
 
 O script baixa o `cloudflared` e o WiX em versões fixadas, confere o SHA-256 dos dois e deixa o executável e o instalador em `dist`. Sem `-Msi`, gera só o executável.
+
+## Créditos
+
+Emoticons genéricos obtidos da [coleção de bernzrdo](https://github.com/bernzrdo/msn-emoticons). As imagens ficam no aplicativo e não fazem parte da licença MIT do código.
 
 ## Licença
 
