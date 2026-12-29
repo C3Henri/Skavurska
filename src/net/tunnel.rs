@@ -137,6 +137,21 @@ fn pause(end: End, fails: u32) -> (&'static str, Duration) {
     (note, Duration::from_secs(secs as u64))
 }
 
+// Once the tunnel is up, Cloudflare can take minutes to publish its address.
+// Asking for a new one restarts that wait, so it pays to hold on to this one.
+fn patience(up: bool) -> Duration {
+    Duration::from_secs(if up { 15 * 60 } else { 45 })
+}
+
+// Ask often at first, then ease off.
+fn pace(waited: Duration) -> Duration {
+    Duration::from_millis(if waited < Duration::from_secs(60) {
+        2500
+    } else {
+        5000
+    })
+}
+
 #[derive(Clone, Copy)]
 enum End {
     Limit,
@@ -177,6 +192,8 @@ fn once(
             let _ = child.wait();
         })
         .map_err(std::io::Error::other)?;
+    // New attempt: clear the failure note so the screen shows progress again.
+    tell(None, "");
     let (tx, rx) = mpsc::channel();
     let err = child.stderr.take();
     std::thread::spawn(move || {
@@ -208,12 +225,12 @@ fn once(
                 announced = true;
                 tell(url.clone(), "");
             } else {
-                next = Some(Instant::now() + Duration::from_millis(2500));
+                next = Some(Instant::now() + pace(start.elapsed()));
             }
         }
 
-        // Endereço que não pega: melhor pedir outro.
-        if limit || !announced && start.elapsed() > Duration::from_secs(45) {
+        // Still unreachable after all that: better to ask for another address.
+        if limit || !announced && start.elapsed() > patience(up) {
             break;
         }
     }
@@ -245,6 +262,14 @@ mod tests {
         assert!(address("POST https://api.trycloudflare.com/tunnel").is_none());
         assert!(address("https://developers.cloudflare.com/x").is_none());
         assert!(refused("status code 429 Too Many Requests") && !refused("INF port=4290"));
+    }
+
+    #[test]
+    fn waits_minutes_for_a_registered_address() {
+        // On 2026-12-29 an address took 285 s to become reachable.
+        assert!(patience(true) >= Duration::from_secs(600));
+        assert_eq!(patience(false), Duration::from_secs(45));
+        assert!(pace(Duration::from_secs(5)) < pace(Duration::from_secs(90)));
     }
 
     // Nada aqui chama a Cloudflare: as tentativas são de mentira.

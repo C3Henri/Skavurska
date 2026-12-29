@@ -478,7 +478,26 @@ impl App {
         let c = &self.stage.canvas;
         let ids = s.tiles();
         if ids.is_empty() {
-            c.center("Aguardando transmissão", Body, 17., r, DIM);
+            if s.view.me == 0 && s.view.invite.is_none() && s.view.note.is_empty() {
+                let y = r.y + r.h / 2.;
+                self.spin(r.x + r.w / 2., y - 44.);
+                c.center(
+                    "Gerando o link da sala",
+                    Body,
+                    17.,
+                    rc(r.x, y - 15., r.w, 30.),
+                    IVORY,
+                );
+                c.center(
+                    "Pode levar alguns minutos. Deixe o Skavurska aberto.",
+                    Body,
+                    13.,
+                    rc(r.x, y + 13., r.w, 24.),
+                    DIM,
+                )
+            } else {
+                c.center("Aguardando transmissão", Body, 17., r, DIM)
+            }
             if self.windowed.is_some() {
                 self.button(rc(r.w - 60., 20., 40., 40.), "\u{e73f}", Full, true)
             }
